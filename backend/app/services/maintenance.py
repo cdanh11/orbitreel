@@ -1,0 +1,131 @@
+"""Bảo trì hệ thống 24/7: sao lưu SQLite trực tuyến và dọn cache tạm cũ."""
+
+import shutil
+import sqlite3
+import time
+from contextlib import closing
+from datetime import datetime
+from pathlib import Path
+
+from app.core.config import get_settings
+from app.core.paths import PROJECT_ROOT
+
+
+def _dir_size_bytes(directory: Path) -> int:
+    if not directory.exists():
+        return 0
+    total = 0
+    for item in directory.rglob("*"):
+        if item.is_file():
+            try:
+                total += item.stat().st_size
+            except OSError:
+                continue
+    return total
+
+
+def backup_sqlite_db(keep_days: int | None = None) -> dict[str, object]:
+    """Sao lưu SQLite bằng sqlite3.Connection.backup() và xoá bản cũ quá keep_days."""
+    settings = get_settings()
+    retention = settings.db_backup_keep_days if keep_days is None else keep_days
+    db_path = settings.data_dir / "app.db"
+    backup_dir = settings.data_dir / "backups"
+    backup_dir.mkdir(parents=True, exist_ok=True)
+
+    backup_path = backup_dir / f"app-{datetime.now().strftime('%Y-%m-%d')}.db"
+    created = False
+    if db_path.exists():
+        with closing(sqlite3.connect(str(db_path))) as src:
+            with closing(sqlite3.connect(str(backup_path))) as dst:
+                src.backup(dst)
+        created = True
+
+    pruned = 0
+    cutoff = time.time() - max(0, retention) * 86400
+    for old_file in sorted(backup_dir.glob("app-*.db")):
+        if old_file == backup_path and created:
+            continue
+        try:
+            if old_file.stat().st_mtime < cutoff:
+                old_file.unlink()
+                pruned += 1
+        except OSError:
+            continue
+
+    remaining = list(backup_dir.glob("app-*.db"))
+    size_bytes = backup_path.stat().st_size if backup_path.exists() else 0
+    return {
+        "backup_path": str(backup_path) if backup_path.exists() else None,
+        "size_bytes": size_bytes,
+        "total_backups": len(remaining),
+        "pruned": pruned,
+    }
+
+
+def cleanup_temp_caches(older_than_days: int | None = None) -> dict[str, int]:
+    """Xoá file tạm trong cache/tmp và cache/projects/*/tmp quá older_than_days."""
+    settings = get_settings()
+    max_age_days = settings.tmp_cleanup_days if older_than_days is None else older_than_days
+    cutoff = time.time() - max(0, max_age_days) * 86400
+
+    tmp_roots: list[Path] = [settings.cache_dir / "tmp"]
+    projects_dir = settings.cache_dir / "projects"
+    if projects_dir.is_dir():
+        tmp_roots.extend(p for p in projects_dir.glob("*/tmp") if p.is_dir())
+
+    removed_files = 0
+    freed_bytes = 0
+    for root in tmp_roots:
+        if not root.is_dir():
+            continue
+        for item in sorted(root.rglob("*"), reverse=True):
+            try:
+                if item.is_file():
+                    stat = item.stat()
+                    if stat.st_mtime <= cutoff:
+                        item.unlink()
+                        removed_files += 1
+                        freed_bytes += stat.st_size
+                elif item.is_dir() and not any(item.iterdir()):
+                    item.rmdir()
+            except OSError:
+                continue
+
+    return {"removed_files": removed_files, "freed_bytes": freed_bytes}
+
+
+def get_maintenance_status() -> dict[str, object]:
+    """Trả về thống kê sao lưu DB, dung lượng cache/out và ổ đĩa trống."""
+    settings = get_settings()
+    backup_dir = settings.data_dir / "backups"
+    backups = (
+        sorted(backup_dir.glob("app-*.db"), key=lambda p: p.stat().st_mtime, reverse=True)
+        if backup_dir.is_dir()
+        else []
+    )
+    latest_backup_at = (
+        datetime.fromtimestamp(backups[0].stat().st_mtime).isoformat(timespec="seconds")
+        if backups
+        else None
+    )
+    disk_target = settings.data_dir if settings.data_dir.exists() else PROJECT_ROOT
+    free_disk_gb = round(shutil.disk_usage(disk_target).free / (1024**3), 2)
+    return {
+        "backup_count": len(backups),
+        "latest_backup_at": latest_backup_at,
+        "cache_mb": round(_dir_size_bytes(settings.cache_dir) / (1024 * 1024), 2),
+        "out_mb": round(_dir_size_bytes(settings.out_dir) / (1024 * 1024), 2),
+        "free_disk_gb": free_disk_gb,
+        "backup_dir": str(backup_dir),
+    }
+
+
+def run_daily_maintenance() -> dict[str, object]:
+    """Chạy sao lưu SQLite và dọn cache tạm hằng ngày."""
+    backup = backup_sqlite_db()
+    cleanup = cleanup_temp_caches()
+    return {
+        "backup": backup,
+        "cleanup": cleanup,
+        "status": get_maintenance_status(),
+    }
