@@ -1,0 +1,29 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file:
+      - .env
+    environment:
+      API_HOST: 0.0.0.0
+      API_PORT: "8000"
+      FRONTEND_ORIGIN: http://localhost:8080
+    volumes:
+      - ./data:/app/data
+      - ./cache:/app/cache
+      - ./out:/app/out
+      - ./assets/music:/app/assets/music
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    depends_on:
+      - backend
+    ports:
+      - "8080:80"
+    restart: unless-stopped

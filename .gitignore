@@ -1,0 +1,33 @@
+# Môi trường
+.venv/
+__pycache__/
+*.py[cod]
+node_modules/
+dist/
+.env
+
+# Dữ liệu sinh ra khi chạy
+data/app.db
+data/_smoke/
+data/oauth/
+cache/
+out/
+
+# Binary ffmpeg (tải bằng scripts/install-ffmpeg.ps1, không đưa vào git)
+tools/ffmpeg.exe
+tools/ffprobe.exe
+
+# Engine render bên thứ ba
+engines/
+
+# Cache & dữ liệu nhạy cảm
+.ruff_cache/
+.pytest_cache/
+tmp/
+inbox/
+data/*.db*
+data/backups/
+data/flow_credits.json
+data/flow_project_id.txt
+data/*client_secret*.json
+**/.vite/
