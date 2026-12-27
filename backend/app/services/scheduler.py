@@ -2,10 +2,11 @@
 
 import logging
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.date import DateTrigger
 
 from app.core.config import get_settings
 from app.core.db import SessionLocal
@@ -59,6 +60,7 @@ def start_scheduler() -> None:
     _add_daily_maintenance_job()
     _add_youtube_comments_sync_job()
     _add_weekly_evolution_job()
+    _add_autopilot_12h_jobs()
 
 
 def _add_archival_job() -> None:
@@ -463,6 +465,44 @@ def _run_weekly_evolution_job() -> None:
         logger.exception("Weekly storybook evolution failed: %s", exc)
     finally:
         session.close()
+
+
+def _add_autopilot_12h_jobs() -> None:
+    if not _scheduler:
+        return
+    try:
+        trigger = CronTrigger(hour="8,20", minute=0, timezone="Asia/Ho_Chi_Minh")
+        _scheduler.add_job(
+            _run_autopilot_12h_job,
+            trigger=trigger,
+            id="system_autopilot_12h_asmr",
+            replace_existing=True,
+            max_instances=1,
+        )
+        _scheduler.add_job(
+            _run_autopilot_12h_startup_catchup,
+            trigger=DateTrigger(run_date=datetime.now() + timedelta(seconds=15)),
+            id="system_autopilot_12h_startup_catchup",
+            replace_existing=True,
+            max_instances=1,
+        )
+        logger.info("Added 12h ASMR autopilot job (08:00 & 20:00 Asia/Ho_Chi_Minh + startup catch-up)")
+    except Exception as exc:
+        logger.error("Failed to add 12h autopilot jobs: %s", exc)
+
+
+def _run_autopilot_12h_job() -> None:
+    from app.services.autopilot_12h import run_asmr_batch
+
+    res = run_asmr_batch(force=False)
+    logger.info("Autopilot 12h scheduled run finished: %s", res.get("status") or res.get("reason"))
+
+
+def _run_autopilot_12h_startup_catchup() -> None:
+    from app.services.autopilot_12h import maybe_run_startup_catchup
+
+    res = maybe_run_startup_catchup()
+    logger.info("Autopilot 12h startup catch-up finished: %s", res.get("status") or res.get("reason"))
 
 
 @contextmanager

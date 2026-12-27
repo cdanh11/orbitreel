@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import shutil
+import threading
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -605,3 +606,39 @@ def delete_product_queue_item(item_id: int, session: Session = Depends(get_sessi
 
     session.delete(item)
     session.commit()
+
+
+class Autopilot12hToggleRequest(BaseModel):
+    enabled: bool
+
+
+@router.get("/autopilot-12h")
+def get_autopilot_12h_status() -> dict[str, Any]:
+    from app.services.autopilot_12h import get_status
+    from app.services.scheduler import get_scheduler
+
+    status = get_status()
+    sched = get_scheduler()
+    next_run_at: str | None = None
+    if sched is not None:
+        job = sched.get_job("system_autopilot_12h_asmr")
+        if job and job.next_run_time:
+            next_run_at = job.next_run_time.isoformat()
+    status["next_run_at"] = next_run_at
+    return status
+
+
+@router.patch("/autopilot-12h")
+def toggle_autopilot_12h(payload: Autopilot12hToggleRequest) -> dict[str, Any]:
+    from app.services.autopilot_12h import set_enabled
+
+    return set_enabled(payload.enabled)
+
+
+@router.post("/autopilot-12h/run-now")
+def trigger_autopilot_12h_now() -> dict[str, Any]:
+    from app.services.autopilot_12h import run_asmr_batch
+
+    t = threading.Thread(target=run_asmr_batch, kwargs={"force": True}, daemon=True)
+    t.start()
+    return {"started": True, "message": "Đã kích hoạt chạy 1 đợt ASMR (US + JP) ở nền"}
