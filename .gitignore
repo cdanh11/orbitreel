@@ -31,3 +31,5 @@ data/flow_credits.json
 data/flow_project_id.txt
 data/*client_secret*.json
 **/.vite/
+cutroom_demos/
+data/autopilot_12h_state.json
