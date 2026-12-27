@@ -37,6 +37,7 @@ import { OutputsPage } from './pages/OutputsPage'
 import { SchedulePage } from './pages/SchedulePage'
 import { SettingsPage } from './pages/SettingsPage'
 import { StudioPage } from './pages/StudioPage'
+import { TrackerPage } from './pages/TrackerPage'
 import { TrendsPage } from './pages/TrendsPage'
 
 interface NavItemConfig {
@@ -69,6 +70,7 @@ const GROUPS: NavGroupConfig[] = [
       { to: '/', label: 'Xưởng Hoạt Hình', icon: <IconSparkles size={16} />, end: true, badgeKey: 'running_count', badgeTone: 'violet' },
       { to: '/automation', label: 'Lịch tự động', icon: <IconCalendar size={16} />, badgeKey: 'active_rules_count', badgeTone: 'emerald' },
       { to: '/outputs', label: 'Thành phẩm & Drive', icon: <IconFilm size={16} /> },
+      { to: '/tracker', label: 'Theo dõi Kênh & Views', icon: <IconRadar size={16} /> },
       { to: '/analytics', label: 'Phân tích & YPP', icon: <IconChart size={16} /> },
     ],
   },
@@ -310,6 +312,7 @@ export default function App() {
           <Route path="/studio" element={<StudioPage />} />
           <Route path="/comments" element={<CommentsPage />} />
           <Route path="/analytics" element={<AnalyticsPage />} />
+          <Route path="/tracker" element={<TrackerPage />} />
           <Route path="/outputs" element={<OutputsPage />} />
           <Route path="/automation" element={<AutomationPage />} />
           <Route path="/trends" element={<TrendsPage />} />

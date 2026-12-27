@@ -1618,3 +1618,130 @@ export const evolveStorybook = (options?: { channel_id?: number; max_new?: numbe
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(options ?? {}),
   })
+
+export interface LiveTrackerSummary {
+  total_views: number
+  total_likes: number
+  total_comments: number
+  total_subscribers: number
+  total_videos: number
+  avg_engagement_rate: number
+  connected_channels: number
+}
+
+export interface LiveTrackerChannel {
+  channel_id: number
+  name: string
+  fleet_code: string
+  market_region: string
+  youtube_handle: string
+  subscribers: number
+  total_views: number
+  total_likes: number
+  video_count: number
+  avg_views_per_video: number
+  top_video_title: string
+  top_video_views: number
+}
+
+export interface LiveTrackerVideo {
+  video_id: string
+  channel_id: number
+  channel_name: string
+  fleet_code: string
+  market_region: string
+  youtube_handle: string
+  title: string
+  published_at: string
+  thumbnail_url: string
+  youtube_url: string
+  views: number
+  likes: number
+  comments: number
+  engagement_rate: number
+  category: string
+}
+
+export interface LiveTrackerCategory {
+  category: string
+  video_count: number
+  total_views: number
+  avg_views: number
+  total_likes: number
+  avg_engagement_rate: number
+  is_winner: boolean
+}
+
+export interface LiveTrackerRecommendation {
+  mode: string
+  title_en: string
+  title_ja: string
+  reason: string
+  expected_hook: string
+}
+
+export interface LiveTrackerPipeline {
+  done: number
+  running: number
+  queued: number
+  failed: number
+  total_outputs: number
+}
+
+export interface YoutubeLiveTrackerResponse {
+  synced_at: string
+  summary: LiveTrackerSummary
+  channels: LiveTrackerChannel[]
+  videos: LiveTrackerVideo[]
+  category_performance: LiveTrackerCategory[]
+  recommendations: LiveTrackerRecommendation[]
+  pipeline_progress: LiveTrackerPipeline
+}
+
+export const getYoutubeLiveTracker = (refresh = false) =>
+  api<YoutubeLiveTrackerResponse>(`/youtube/live-tracker${refresh ? '?refresh=true' : ''}`)
+
+export interface Autopilot12hStatus {
+  enabled: boolean
+  interval_hours: number
+  schedule_hours_vn: number[]
+  last_asmr_run_at: string | null
+  last_flow_run_date: string | null
+  next_run_at?: string | null
+  next_asmr_item: {
+    key: string
+    mode: string
+    title_en: string
+    title_ja: string
+  }
+  next_flow_topic: {
+    slug: string
+    theme: string
+    example_en: string
+    example_ja: string
+  }
+  history: Array<{
+    ts: string
+    kind: string
+    mode_or_topic: string
+    us_url: string | null
+    jp_url: string | null
+    status: string
+    error: string | null
+  }>
+}
+
+export const getAutopilot12hStatus = () => api<Autopilot12hStatus>('/automation/autopilot-12h')
+
+export const toggleAutopilot12h = (enabled: boolean) =>
+  api<Autopilot12hStatus>('/automation/autopilot-12h', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled }),
+  })
+
+export const triggerAutopilot12hNow = () =>
+  api<{ started: boolean; message: string }>('/automation/autopilot-12h/run-now', {
+    method: 'POST',
+  })
+
