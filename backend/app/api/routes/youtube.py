@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import html
 import logging
+import time
 from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
+from googleapiclient.discovery import build
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.ai.scripter import generate_comment_reply
@@ -25,6 +27,7 @@ from app.models import (
     PublishRecord,
 )
 from app.publishers.youtube import (
+    _load_credentials,
     build_auth_url,
     exchange_code,
     is_channel_connected,
@@ -403,3 +406,255 @@ def ignore_comment(comment_id: int, session: Session = Depends(get_session)) -> 
     session.commit()
     session.refresh(comment)
     return _to_comment_out(comment, session)
+
+
+_LIVE_TRACKER_CACHE: dict[str, Any] = {"ts": 0.0, "data": None}
+_LIVE_TRACKER_TTL_S = 300.0
+
+
+def _classify_video_category(title: str) -> str:
+    low = (title or "").lower()
+    if any(
+        k in low
+        for k in (
+            "asmr",
+            "ball",
+            "doubles",
+            "sand",
+            "domino",
+            "plinko",
+            "ring",
+            "xylophone",
+            "ドロップ",
+            "ネオン砂",
+            "玉",
+            "スーパーノヴァ",
+            "増殖",
+        )
+    ):
+        return "ASMR Physics"
+    if any(
+        k in low
+        for k in (
+            "black hole",
+            "prism",
+            "t-rex",
+            "science",
+            "physics",
+            "ppi",
+            "ブラックホール",
+            "ティラノサウルス",
+        )
+    ):
+        return "Science & Explainer"
+    if any(k in low for k in ("vending", "midnight", "自販機", "story", "rain", "cat")):
+        return "AI Story / Flow"
+    return "Other"
+
+
+@router.get("/live-tracker")
+def youtube_live_tracker(
+    refresh: bool = Query(default=False),
+    session: Session = Depends(get_session),
+) -> dict[str, Any]:
+    """Fetch live YouTube channel/video metrics (views, likes, comments) and winning niche analysis."""
+    now = time.time()
+    cached = _LIVE_TRACKER_CACHE.get("data")
+    if not refresh and cached is not None and (now - float(_LIVE_TRACKER_CACHE.get("ts") or 0.0)) < _LIVE_TRACKER_TTL_S:
+        return cached
+
+    channels = session.scalars(
+        select(Channel)
+        .where(Channel.active.is_(True))
+        .order_by(Channel.fleet_code.asc(), Channel.id.asc())
+    ).all()
+
+    channel_rows: list[dict[str, Any]] = []
+    video_rows: list[dict[str, Any]] = []
+    connected_channels = 0
+
+    for ch in channels:
+        creds = _load_credentials(ch.id)
+        if creds is None:
+            continue
+        try:
+            yt = build("youtube", "v3", credentials=creds)
+            ch_resp = yt.channels().list(part="snippet,statistics,contentDetails", mine=True).execute()
+            items = ch_resp.get("items") or []
+            if not items:
+                continue
+            connected_channels += 1
+            ch_item = items[0]
+            ch_stats = ch_item.get("statistics") or {}
+            ch_subs = int(ch_stats.get("subscriberCount") or 0)
+            ch_views = int(ch_stats.get("viewCount") or 0)
+            ch_video_count = int(ch_stats.get("videoCount") or 0)
+            uploads_pl = ((ch_item.get("contentDetails") or {}).get("relatedPlaylists") or {}).get("uploads")
+            yt_handle = (ch_item.get("snippet") or {}).get("customUrl") or ch.youtube_handle or ch.name
+
+            ch_videos: list[dict[str, Any]] = []
+            if uploads_pl:
+                pl_resp = yt.playlistItems().list(part="contentDetails", playlistId=uploads_pl, maxResults=30).execute()
+                vid_ids = [
+                    p["contentDetails"]["videoId"]
+                    for p in (pl_resp.get("items") or [])
+                    if (p.get("contentDetails") or {}).get("videoId")
+                ]
+                if vid_ids:
+                    v_resp = yt.videos().list(part="snippet,statistics,contentDetails", id=",".join(vid_ids)).execute()
+                    for v in v_resp.get("items") or []:
+                        vid = str(v.get("id") or "")
+                        sn = v.get("snippet") or {}
+                        st = v.get("statistics") or {}
+                        thumbs = sn.get("thumbnails") or {}
+                        thumb_url = (
+                            (thumbs.get("medium") or {}).get("url")
+                            or (thumbs.get("high") or {}).get("url")
+                            or (thumbs.get("default") or {}).get("url")
+                            or ""
+                        )
+                        views = int(st.get("viewCount") or 0)
+                        likes = int(st.get("likeCount") or 0)
+                        comments = int(st.get("commentCount") or 0)
+                        eng = round(((likes + comments) / views) * 100.0, 2) if views > 0 else 0.0
+                        title = str(sn.get("title") or "")
+                        row = {
+                            "video_id": vid,
+                            "channel_id": ch.id,
+                            "channel_name": ch.name,
+                            "fleet_code": ch.fleet_code or "",
+                            "market_region": (ch.market_region or "VN").upper(),
+                            "youtube_handle": yt_handle,
+                            "title": title,
+                            "published_at": str(sn.get("publishedAt") or ""),
+                            "thumbnail_url": thumb_url,
+                            "youtube_url": f"https://www.youtube.com/shorts/{vid}",
+                            "views": views,
+                            "likes": likes,
+                            "comments": comments,
+                            "engagement_rate": eng,
+                            "category": _classify_video_category(title),
+                        }
+                        ch_videos.append(row)
+                        video_rows.append(row)
+
+            ch_total_likes = sum(v["likes"] for v in ch_videos)
+            top_v = max(ch_videos, key=lambda x: x["views"], default=None)
+            avg_views = round(ch_views / ch_video_count, 1) if ch_video_count > 0 else 0.0
+            channel_rows.append(
+                {
+                    "channel_id": ch.id,
+                    "name": ch.name,
+                    "fleet_code": ch.fleet_code or "",
+                    "market_region": (ch.market_region or "VN").upper(),
+                    "youtube_handle": yt_handle,
+                    "subscribers": ch_subs,
+                    "total_views": ch_views,
+                    "total_likes": ch_total_likes,
+                    "video_count": ch_video_count,
+                    "avg_views_per_video": avg_views,
+                    "top_video_title": top_v["title"] if top_v else "—",
+                    "top_video_views": top_v["views"] if top_v else 0,
+                }
+            )
+        except Exception as exc:
+            logger.warning("Live tracker skip channel %s: %s", ch.id, exc)
+
+    video_rows.sort(key=lambda x: (x["views"], x["published_at"]), reverse=True)
+
+    total_views = sum(c["total_views"] for c in channel_rows)
+    total_likes = sum(v["likes"] for v in video_rows)
+    total_comments = sum(v["comments"] for v in video_rows)
+    total_subs = sum(c["subscribers"] for c in channel_rows)
+    total_videos = len(video_rows)
+    avg_eng = round(((total_likes + total_comments) / total_views) * 100.0, 2) if total_views > 0 else 0.0
+
+    cat_map: dict[str, list[dict[str, Any]]] = {}
+    for v in video_rows:
+        cat_map.setdefault(v["category"], []).append(v)
+
+    category_rows: list[dict[str, Any]] = []
+    for cat, items in cat_map.items():
+        c_views = sum(i["views"] for i in items)
+        c_likes = sum(i["likes"] for i in items)
+        c_comments = sum(i["comments"] for i in items)
+        c_avg_views = round(c_views / len(items), 1) if items else 0.0
+        c_eng = round(((c_likes + c_comments) / c_views) * 100.0, 2) if c_views > 0 else 0.0
+        category_rows.append(
+            {
+                "category": cat,
+                "video_count": len(items),
+                "total_views": c_views,
+                "avg_views": c_avg_views,
+                "total_likes": c_likes,
+                "avg_engagement_rate": c_eng,
+                "is_winner": False,
+            }
+        )
+    category_rows.sort(key=lambda x: x["avg_views"], reverse=True)
+    if category_rows:
+        category_rows[0]["is_winner"] = True
+
+    proj_rows = session.execute(
+        select(ProductionProject.status, func.count(ProductionProject.id)).group_by(ProductionProject.status)
+    ).all()
+    status_counts = {str(s): int(c) for s, c in proj_rows}
+    total_outputs = int(session.scalar(select(func.count(Output.id))) or 0)
+
+    recommendations = [
+        {
+            "mode": "ball_multiply (multiplier_gates · hexagon · 2048)",
+            "title_en": "1 Ball Multiplies to 2048 Balls in a Neon Hexagon · Supernova ASMR",
+            "title_ja": "【ASMR】1つの光の玉が2048個に増殖！六角形スーパーノヴァ",
+            "reason": "Nhân bản công thức #1 (1,321 views US) với bản đồ lục giác + cổng nhân 2x/3x và ngưỡng nổ 2048 bóng.",
+            "expected_hook": "1 Ball × Multiplier Gates → 2048 Supernova",
+        },
+        {
+            "mode": "ring_escape (12-Ring Neon Shatter)",
+            "title_en": "12 Rotating Neon Rings · Can the Core Ball Shatter All 12?",
+            "title_ja": "【ASMR】回転する12層のネオンリングを全て破壊できるか？",
+            "reason": "Nhịp va chạm tăng tốc liên tục giữ chân người xem tới giây cuối khi vòng thứ 12 vỡ tung.",
+            "expected_hook": "12 Rings · Wait for Ring #12 Shatter",
+        },
+        {
+            "mode": "gravity_sand (8-Layer Crystal Laser)",
+            "title_en": "8 Neon Crystal Sand Layers · Watch the Laser Crest Finale",
+            "title_ja": "【ASMR】8色のネオン結晶砂が満たされる究極の癒し映像",
+            "reason": "Đã đạt 1,122 views trên JP B3; nâng cấp độ phân giải hạt mịn & âm thanh cát rơi stereo.",
+            "expected_hook": "8-Layer Neon Sand · Wait for Full Crest",
+        },
+        {
+            "mode": "xylophone_bounce (Perfect Pitch Gong)",
+            "title_en": "25 Light Balls vs Perfect Pitch Xylophone · Finale Gong",
+            "title_ja": "【ASMR】25個の光玉が奏でる完璧な音階｜フィナーレゴング",
+            "reason": "Kết hợp thành công 1,131 views của '25-ball drop' với âm giai Pentatonic/Hirajoshi chuẩn nhịp.",
+            "expected_hook": "Perfect Pitch Bounce · Wait for Finale Gong",
+        },
+    ]
+
+    payload = {
+        "synced_at": datetime.now(UTC).isoformat(),
+        "summary": {
+            "total_views": total_views,
+            "total_likes": total_likes,
+            "total_comments": total_comments,
+            "total_subscribers": total_subs,
+            "total_videos": total_videos,
+            "avg_engagement_rate": avg_eng,
+            "connected_channels": connected_channels,
+        },
+        "channels": channel_rows,
+        "videos": video_rows,
+        "category_performance": category_rows,
+        "recommendations": recommendations,
+        "pipeline_progress": {
+            "done": status_counts.get("done", 0),
+            "running": status_counts.get("running", 0),
+            "queued": status_counts.get("queued", 0),
+            "failed": status_counts.get("failed", 0),
+            "total_outputs": total_outputs,
+        },
+    }
+    _LIVE_TRACKER_CACHE["ts"] = now
+    _LIVE_TRACKER_CACHE["data"] = payload
+    return payload
