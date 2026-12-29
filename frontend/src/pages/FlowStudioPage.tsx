@@ -7,6 +7,7 @@ import {
   IconExternal,
   IconLayers,
   IconSearch,
+  IconShield,
   IconSparkles,
   IconTrash,
 } from '../components/Icons'
@@ -27,6 +28,7 @@ import {
 import {
   deleteFlowSeries,
   discoverFlowTopics,
+  evaluateCustomFlowTopic,
   generateFlowSeries,
   getFlowSeriesList,
   runDailyFlowPrepNow,
@@ -42,7 +44,9 @@ import {
   type FlowScheduleSlot,
   type FlowSeriesPack,
   type FlowTopicCandidate,
+  type FlowTopicResearchReport,
   type FlowUsageStep,
+  type FlowVerdict,
 } from '../lib/api'
 
 const FLOW_WEB_URL = 'https://labs.google/fx/tools/flow'
@@ -87,11 +91,18 @@ function slotBadgeMeta(slot: FlowScheduleSlot): { label: string; tone: BadgeTone
   return null
 }
 
+function verdictBadgeMeta(verdict: FlowVerdict): { label: string; tone: BadgeTone } {
+  if (verdict === 'STRONG_GO') return { label: 'STRONG GO · Đáng làm', tone: 'emerald' }
+  if (verdict === 'REVISE') return { label: 'REVISE · Cần chỉnh nhẹ', tone: 'amber' }
+  return { label: 'REJECT · Đã loại', tone: 'red' }
+}
+
 function formatPackAsMarkdown(pack: FlowSeriesPack): string {
   const lines: string[] = [
     `# ${pack.title} (${pack.market_region} · ${pack.week_label} · EP${String(pack.episode_number).padStart(2, '0')})`,
     '',
-    `- Slot: ${pack.schedule_slot} | Archetype: ${pack.archetype} | Score: ${pack.topic_score}/100`,
+    `- Slot: ${pack.schedule_slot} | Archetype: ${pack.archetype} | Score: ${pack.topic_score}/100 (${pack.verdict || 'N/A'})`,
+    `- Evaluator: ${pack.evaluator_unit || 'OrbitReel'}`,
     `- Format: ${pack.format_mode} (${pack.aspect_ratio})`,
     `- Credit estimate: ${pack.credit_estimate} cr (${pack.flow_clip_count} Flow clips)`,
     `- Synthetic Media Disclosure: containsSyntheticMedia = ${pack.contains_synthetic_media}`,
@@ -143,15 +154,22 @@ export function FlowStudioPage() {
   const [runningDaily, setRunningDaily] = useState(false)
   const [creatingWeekend, setCreatingWeekend] = useState(false)
 
-  // Topic Discovery Brain controls
+  // Live Research + Independent Critic controls
   const [topicRegion, setTopicRegion] = useState<'US' | 'JP'>('US')
   const [topicArchetype, setTopicArchetype] = useState<string>('')
   const [topicFormat, setTopicFormat] = useState<FlowFormatMode>('short_3d')
   const [topicKeyword, setTopicKeyword] = useState('')
-  const [topicUseAi, setTopicUseAi] = useState(false)
   const [discovering, setDiscovering] = useState(false)
-  const [candidates, setCandidates] = useState<FlowTopicCandidate[]>([])
+  const [researchReport, setResearchReport] = useState<FlowTopicResearchReport | null>(null)
+  const [showRawSignals, setShowRawSignals] = useState(false)
+  const [showRejected, setShowRejected] = useState(false)
   const [generatingTopicId, setGeneratingTopicId] = useState<string | null>(null)
+
+  // Custom idea Critic check
+  const [customTitle, setCustomTitle] = useState('')
+  const [customNotes, setCustomNotes] = useState('')
+  const [evaluatingCustom, setEvaluatingCustom] = useState(false)
+  const [customResult, setCustomResult] = useState<FlowTopicCandidate | null>(null)
 
   const loadData = useCallback(
     async (preferId?: string) => {
@@ -176,38 +194,53 @@ export function FlowStudioPage() {
     [toast],
   )
 
-  const runTopicDiscovery = useCallback(
-    async (opts?: { region?: 'US' | 'JP'; silent?: boolean }) => {
-      const region = opts?.region ?? topicRegion
-      setDiscovering(true)
-      try {
-        const res = await discoverFlowTopics({
-          market_region: region,
-          archetype: topicArchetype || undefined,
-          format_mode: topicFormat,
-          keyword: topicKeyword.trim(),
-          limit: 6,
-          use_ai: topicUseAi,
-        })
-        setCandidates(res.candidates)
-        if (!opts?.silent) {
-          toast.success(`Đã tìm thấy ${res.candidates.length} chủ đề tiềm năng cho ${region}`)
-        }
-      } catch (err) {
-        if (!opts?.silent) {
-          toast.error(err instanceof Error ? err.message : 'Không quét được chủ đề mới')
-        }
-      } finally {
-        setDiscovering(false)
-      }
-    },
-    [topicRegion, topicArchetype, topicFormat, topicKeyword, topicUseAi, toast],
-  )
-
   useEffect(() => {
     void loadData()
-    void runTopicDiscovery({ region: 'US', silent: true })
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [loadData])
+
+  const runLiveResearch = useCallback(async () => {
+    setDiscovering(true)
+    try {
+      const report = await discoverFlowTopics({
+        market_region: topicRegion,
+        archetype: topicArchetype || undefined,
+        format_mode: topicFormat,
+        keyword: topicKeyword.trim(),
+        limit: 6,
+      })
+      setResearchReport(report)
+      if (report.status === 'ok') {
+        toast.success(
+          `Đã research ${report.raw_signals.length} tín hiệu & thẩm định ${report.approved_candidates.length} chủ đề đạt chuẩn`,
+        )
+      } else {
+        toast.info(report.status_message)
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Không chạy được Research & Thẩm định')
+    } finally {
+      setDiscovering(false)
+    }
+  }, [topicRegion, topicArchetype, topicFormat, topicKeyword, toast])
+
+  async function handleEvaluateCustom() {
+    if (!customTitle.trim()) return
+    setEvaluatingCustom(true)
+    try {
+      const evaluated = await evaluateCustomFlowTopic({
+        title: customTitle.trim(),
+        market_region: topicRegion,
+        format_mode: topicFormat,
+        notes: customNotes.trim(),
+      })
+      setCustomResult(evaluated)
+      toast.info(`Đơn vị Thẩm định chấm: ${evaluated.verdict} (${evaluated.overall_score}/100)`)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Không thẩm định được ý tưởng này')
+    } finally {
+      setEvaluatingCustom(false)
+    }
+  }
 
   const visiblePacks = useMemo(() => {
     if (filterRegion === 'ALL') return packs
@@ -268,6 +301,8 @@ export function FlowStudioPage() {
         toast.success(
           `Đã chuẩn bị gói 50 cr hôm nay (${res.pack.market_region}): ${res.pack.title}`,
         )
+      } else if (res.reason === 'research_unavailable') {
+        toast.error(res.detail || 'Chưa chạy được Research & Thẩm định AI độc lập')
       } else {
         toast.info('Hôm nay đã có gói 50 credit sẵn sàng — bấm Đổi chủ đề nếu muốn tạo thêm.')
       }
@@ -287,7 +322,6 @@ export function FlowStudioPage() {
         schedule_slot: 'weekend_longform',
         archetype: topicArchetype || undefined,
         theme_hint: topicKeyword.trim(),
-        use_ai: topicUseAi,
       })
       setFilterRegion('ALL')
       await loadData(created.id)
@@ -314,7 +348,6 @@ export function FlowStudioPage() {
       })
       setFilterRegion('ALL')
       await loadData(created.id)
-      void runTopicDiscovery({ region: candidate.market_region, silent: true })
       toast.success(`Đã dựng kịch bản Flow đầy đủ cho "${candidate.title}"`)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Không dựng được kịch bản từ chủ đề này')
@@ -356,8 +389,8 @@ export function FlowStudioPage() {
   return (
     <PageShell
       title="Kịch bản Flow · Hằng ngày & Cuối tuần"
-      badge={<Badge tone="violet">Tự chuẩn bị Prompt · Copy-Paste An toàn 0% Ban</Badge>}
-      subtitle="Quản lý tách bạch gói 50 credit/ngày (không cộng dồn) và kho 1,000 credit/tháng cho Video Dài cuối tuần, kèm bộ não săn chủ đề không trùng lặp."
+      badge={<Badge tone="violet">Live Research · Đơn vị Thẩm định AI Độc lập</Badge>}
+      subtitle="Quản lý tách bạch gói 50 credit/ngày và kho 1,000 credit/tháng. Chủ đề được quét từ YouTube Outlier, Google Trends, Reddit và qua Đơn vị AI Critic thẩm định khách quan."
       actions={
         <>
           <a
@@ -389,7 +422,7 @@ export function FlowStudioPage() {
               <div className="flex items-center gap-2">
                 <IconBolt size={16} className="text-accent" />
                 <h2 className="text-sm font-medium text-ink">
-                  1. Gói 50 Credit Mỗi Ngày (Reset 24h · Tự động lên kịch bản sáng)
+                  1. Gói 50 Credit Mỗi Ngày (Reset 24h · Tự động Research & Chuẩn bị sáng)
                 </h2>
               </div>
               {budget?.today_daily_pack_id ? (
@@ -463,7 +496,7 @@ export function FlowStudioPage() {
                 <Toggle
                   checked={autoprep.daily_autoprep_enabled}
                   onChange={(v) => setAutoprep({ ...autoprep, daily_autoprep_enabled: v })}
-                  label="Tự động chuẩn bị sẵn 1 gói 50 cr mỗi sáng & gửi thông báo"
+                  label="Tự động research & chuẩn bị sẵn 1 gói 50 cr mỗi sáng"
                 />
               ) : (
                 <span />
@@ -495,7 +528,7 @@ export function FlowStudioPage() {
                   <IconSparkles size={14} />
                   <span>
                     {runningDaily
-                      ? 'Đang tạo...'
+                      ? 'Đang research...'
                       : budget?.today_daily_pack_id
                         ? 'Đổi chủ đề 50 cr mới'
                         : 'Chuẩn bị gói 50 cr hôm nay'}
@@ -503,11 +536,6 @@ export function FlowStudioPage() {
                 </Button>
               </div>
             </div>
-
-            <p className="text-[11px] leading-relaxed text-ink-mute">
-              An toàn tài khoản: OrbitReel tự động săn chủ đề, khóa nhân vật/bối cảnh và nhắc lịch mỗi sáng; bạn chỉ mất ~5 phút copy-paste 5 cảnh lên Flow Web rồi thả clip vào{' '}
-              <code className="font-mono text-ink-dim">inbox/</code> để hệ thống tự dựng & lên lịch.
-            </p>
           </Card>
 
           <Card className="flex flex-col justify-between space-y-4 lg:col-span-5">
@@ -553,16 +581,18 @@ export function FlowStudioPage() {
           </Card>
         </div>
 
-        {/* Flexible Topic Discovery Brain */}
+        {/* Live Multi-Source Research & Independent AI Critic Unit */}
         <Card className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <IconSearch size={16} className="text-accent" />
+              <IconShield size={16} className="text-accent" />
               <h2 className="text-sm font-medium text-ink">
-                Bộ não Săn Chủ đề Tiềm năng (Chống trùng lặp · Chấm điểm Hook & Mở rộng Series)
+                Bộ não Live Research & Đơn vị Thẩm định Tiềm năng Độc lập (AI Critic Judge)
               </h2>
             </div>
-            <Badge tone="emerald">6 thể loại · Đã lọc Brand-Safety & Lịch sử kênh</Badge>
+            <Badge tone="violet">
+              {researchReport?.evaluator_unit ?? 'Creator Research ≠ Critic Judge (Tách 2 AI)'}
+            </Badge>
           </div>
 
           <div className="grid gap-3 md:grid-cols-12 md:items-end">
@@ -570,11 +600,7 @@ export function FlowStudioPage() {
               <Field label="Thị trường">
                 <Select
                   value={topicRegion}
-                  onChange={(e) => {
-                    const next = e.target.value as 'US' | 'JP'
-                    setTopicRegion(next)
-                    void runTopicDiscovery({ region: next, silent: true })
-                  }}
+                  onChange={(e) => setTopicRegion(e.target.value as 'US' | 'JP')}
                 >
                   <option value="US">US (EN-US)</option>
                   <option value="JP">JP (JA)</option>
@@ -582,12 +608,12 @@ export function FlowStudioPage() {
               </Field>
             </div>
             <div className="md:col-span-3">
-              <Field label="Thể loại nội dung">
+              <Field label="Lăng kính thể loại">
                 <Select
                   value={topicArchetype}
                   onChange={(e) => setTopicArchetype(e.target.value)}
                 >
-                  <option value="">Tất cả 6 thể loại</option>
+                  <option value="">Mở rộng theo tín hiệu mạnh nhất</option>
                   {archetypes.map((a) => (
                     <option key={a.id} value={a.id}>
                       {a.label}
@@ -608,11 +634,11 @@ export function FlowStudioPage() {
               </Field>
             </div>
             <div className="md:col-span-3">
-              <Field label="Từ khóa ngách (tuỳ chọn)">
+              <Field label="Từ khóa research (tuỳ chọn)">
                 <TextInput
                   value={topicKeyword}
                   onChange={(e) => setTopicKeyword(e.target.value)}
-                  placeholder="VD: ice, clock, robot, glass, 宇宙..."
+                  placeholder="VD: ferrofluid, optical, 宇宙, clock..."
                 />
               </Field>
             </div>
@@ -620,80 +646,263 @@ export function FlowStudioPage() {
               <Button
                 variant="primary"
                 className="w-full"
-                onClick={() => void runTopicDiscovery()}
+                onClick={() => void runLiveResearch()}
                 disabled={discovering}
               >
                 <IconSearch size={14} />
-                <span>{discovering ? 'Đang quét...' : 'Quét chủ đề mới'}</span>
+                <span>{discovering ? 'Đang quét & chấm...' : 'Chạy Research AI'}</span>
               </Button>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <Toggle
-              checked={topicUseAi}
-              onChange={setTopicUseAi}
-              label="Dùng Gemini AI săn ý tưởng mới (kèm danh sách cấm lặp tiêu đề đã làm)"
-            />
-            <span className="text-[11px] text-ink-mute">
-              Bấm “Chọn → Lên kịch bản Flow” ở bất kỳ thẻ nào để sinh ngay Character/Location Anchor & 5–8 cảnh chi tiết.
-            </span>
+          {/* Custom idea evaluator bar */}
+          <div className="grid gap-2 rounded-xl border border-edge/80 bg-surface p-3 md:grid-cols-12 md:items-end">
+            <div className="md:col-span-5">
+              <Field label="Hoặc tự nhập ý tưởng của bạn để Đơn vị Critic thẩm định">
+                <TextInput
+                  value={customTitle}
+                  onChange={(e) => setCustomTitle(e.target.value)}
+                  placeholder="VD: What happens if a magnet falls through a copper pipe in 0G?"
+                />
+              </Field>
+            </div>
+            <div className="md:col-span-5">
+              <Field label="Ghi chú hook / bối cảnh (tuỳ chọn)">
+                <TextInput
+                  value={customNotes}
+                  onChange={(e) => setCustomNotes(e.target.value)}
+                  placeholder="Mô tả ngắn điều gì xảy ra trong 2 giây đầu..."
+                />
+              </Field>
+            </div>
+            <div className="md:col-span-2">
+              <Button
+                variant="ghost"
+                className="w-full"
+                onClick={() => void handleEvaluateCustom()}
+                disabled={evaluatingCustom || !customTitle.trim()}
+              >
+                <IconShield size={14} />
+                <span>{evaluatingCustom ? 'Đang chấm...' : 'Thẩm định ý tưởng'}</span>
+              </Button>
+            </div>
           </div>
 
-          {candidates.length > 0 ? (
-            <div className="grid gap-3 md:grid-cols-2">
-              {candidates.map((cand) => (
-                <div
-                  key={cand.topic_id}
-                  className="flex flex-col justify-between rounded-xl border border-edge bg-surface p-4"
-                >
-                  <div className="space-y-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Badge tone={cand.market_region === 'US' ? 'violet' : 'amber'}>
-                          {cand.market_region}
-                        </Badge>
-                        <Badge tone="neutral">{cand.archetype_label}</Badge>
-                        {cand.source === 'gemini_scout' ? (
-                          <Badge tone="emerald">Gemini Mới</Badge>
-                        ) : null}
-                      </div>
-                      <Badge tone="emerald">Điểm {cand.overall_score}/100</Badge>
-                    </div>
-                    <div className="text-sm font-medium text-ink">{cand.title}</div>
-                    <p className="text-xs text-ink-dim">
-                      <span className="font-medium text-ink">Hook: </span>
-                      {cand.hook_question}
-                    </p>
-                    <p className="text-xs text-accent">Lý do tiềm năng: {cand.why_it_works}</p>
-                    <p className="text-[11px] text-ink-mute">Mở rộng tập sau: {cand.sequel_hook}</p>
-                  </div>
-
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-edge/70 pt-2.5">
-                    <div className="flex flex-wrap gap-1.5 font-mono text-[10px] text-ink-mute">
-                      <span>Hook {cand.hook_power}</span>
-                      <span>· Veo3D {cand.visual_wow_for_veo}</span>
-                      <span>· Series {cand.series_expansion_score}</span>
-                      <span>· Safe {cand.brand_safety_score}</span>
-                    </div>
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      disabled={generatingTopicId === cand.topic_id}
-                      onClick={() => void handleBuildFromTopic(cand)}
-                    >
-                      <IconSparkles size={13} />
-                      <span>
-                        {generatingTopicId === cand.topic_id
-                          ? 'Đang dựng...'
-                          : 'Chọn → Lên kịch bản Flow'}
-                      </span>
-                    </Button>
-                  </div>
+          {customResult ? (
+            <div className="rounded-xl border border-accent/40 bg-surface p-4 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge tone={verdictBadgeMeta(customResult.verdict).tone}>
+                    {verdictBadgeMeta(customResult.verdict).label}
+                  </Badge>
+                  <Badge tone="neutral">Tổng điểm: {customResult.overall_score}/100</Badge>
+                  <span className="text-sm font-medium text-ink">{customResult.title}</span>
                 </div>
-              ))}
+                {customResult.verdict !== 'REJECT' ? (
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={() => void handleBuildFromTopic(customResult)}
+                  >
+                    <IconSparkles size={13} />
+                    <span>Lên kịch bản Flow</span>
+                  </Button>
+                ) : null}
+              </div>
+              <p className="text-xs text-ink-dim">{customResult.verdict_rationale}</p>
+              {customResult.improvement_tip ? (
+                <p className="text-xs text-accent">Gợi ý cải thiện: {customResult.improvement_tip}</p>
+              ) : null}
             </div>
           ) : null}
+
+          {researchReport ? (
+            <div className="space-y-4 border-t border-edge/70 pt-3">
+              {/* Source health strip */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <span className="font-medium text-ink-dim">Nguồn dữ liệu thật:</span>
+                  {Object.entries(researchReport.source_status).map(([src, st]) => (
+                    <Badge key={src} tone={st.startsWith('OK') ? 'emerald' : 'neutral'}>
+                      {src}: {st}
+                    </Badge>
+                  ))}
+                </div>
+                {researchReport.raw_signals.length > 0 ? (
+                  <Button
+                    size="sm"
+                    variant="quiet"
+                    onClick={() => setShowRawSignals((v) => !v)}
+                  >
+                    {showRawSignals
+                      ? 'Ẩn tín hiệu thô'
+                      : `Xem ${researchReport.raw_signals.length} tín hiệu Research thô`}
+                  </Button>
+                ) : null}
+              </div>
+
+              {showRawSignals && researchReport.raw_signals.length > 0 ? (
+                <div className="grid gap-2 rounded-xl border border-edge bg-surface p-3 md:grid-cols-2">
+                  {researchReport.raw_signals.map((sig) => (
+                    <div
+                      key={sig.signal_id}
+                      className="flex items-start justify-between gap-2 rounded-lg border border-edge/70 bg-panel p-2.5 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <Badge tone="neutral">{sig.source}</Badge>
+                          {sig.outlier_ratio > 0 ? (
+                            <Badge tone="amber">{sig.outlier_ratio}x outlier</Badge>
+                          ) : null}
+                          {sig.views > 0 ? (
+                            <span className="font-mono text-[10px] text-ink-mute">
+                              {sig.views.toLocaleString()} views/ups
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className="mt-1 line-clamp-2 font-medium text-ink">{sig.title}</div>
+                      </div>
+                      {sig.url ? (
+                        <a
+                          href={sig.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="shrink-0 text-accent hover:underline"
+                        >
+                          <IconExternal size={13} />
+                        </a>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+
+              {researchReport.status === 'unavailable' ? (
+                <div className="rounded-xl border border-neg/40 bg-neg/10 p-4 text-xs text-ink">
+                  <div className="font-medium text-neg">
+                    Đơn vị Thẩm định AI độc lập chưa khả dụng
+                  </div>
+                  <p className="mt-1 text-ink-dim">{researchReport.status_message}</p>
+                </div>
+              ) : null}
+
+              {researchReport.approved_candidates.length > 0 ? (
+                <div className="grid gap-3 md:grid-cols-2">
+                  {researchReport.approved_candidates.map((cand) => {
+                    const vMeta = verdictBadgeMeta(cand.verdict)
+                    return (
+                      <div
+                        key={cand.topic_id}
+                        className="flex flex-col justify-between rounded-xl border border-edge bg-surface p-4"
+                      >
+                        <div className="space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Badge tone={vMeta.tone}>{vMeta.label}</Badge>
+                              <Badge tone="neutral">{cand.archetype_label}</Badge>
+                            </div>
+                            <Badge tone="emerald">Critic {cand.overall_score}/100</Badge>
+                          </div>
+
+                          <div className="text-sm font-medium text-ink">{cand.title}</div>
+                          <p className="text-xs text-ink-dim">
+                            <span className="font-medium text-ink">Hook: </span>
+                            {cand.hook_question}
+                          </p>
+
+                          <div className="flex flex-wrap gap-1.5 font-mono text-[10px] text-ink-mute">
+                            <span>Hook2s {cand.hook_2s_score}</span>
+                            <span>· Retention {cand.retention_replay_score}</span>
+                            <span>· Veo3D {cand.veo_feasibility_score}</span>
+                            <span>· Series {cand.series_potential_score}</span>
+                            <span>· Fit {cand.audience_fit_score}</span>
+                          </div>
+
+                          {cand.strengths.length > 0 ? (
+                            <p className="text-xs text-pos">
+                              Điểm mạnh: {cand.strengths.join('; ')}
+                            </p>
+                          ) : null}
+                          {cand.weaknesses.length > 0 || cand.veo_risks.length > 0 ? (
+                            <p className="text-xs text-amber-300">
+                              Rủi ro / Điểm trừ:{' '}
+                              {[...cand.weaknesses, ...cand.veo_risks].join('; ')}
+                            </p>
+                          ) : null}
+                          {cand.improvement_tip ? (
+                            <p className="text-[11px] text-accent">
+                              Gợi ý Critic: {cand.improvement_tip}
+                            </p>
+                          ) : null}
+                          {cand.evidence_alignment ? (
+                            <p className="text-[11px] text-ink-mute">
+                              Bằng chứng Research: {cand.evidence_alignment}
+                            </p>
+                          ) : null}
+                        </div>
+
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-edge/70 pt-2.5">
+                          <span className="text-[11px] text-ink-mute">
+                            Tập sau: {cand.sequel_hook}
+                          </span>
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            disabled={generatingTopicId === cand.topic_id}
+                            onClick={() => void handleBuildFromTopic(cand)}
+                          >
+                            <IconSparkles size={13} />
+                            <span>
+                              {generatingTopicId === cand.topic_id
+                                ? 'Đang dựng...'
+                                : 'Chọn → Lên kịch bản Flow'}
+                            </span>
+                          </Button>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              ) : null}
+
+              {researchReport.rejected_candidates.length > 0 ? (
+                <div className="space-y-2">
+                  <Button
+                    size="sm"
+                    variant="quiet"
+                    onClick={() => setShowRejected((v) => !v)}
+                  >
+                    {showRejected
+                      ? 'Ẩn danh sách bị loại'
+                      : `Xem ${researchReport.rejected_candidates.length} chủ đề bị Đơn vị Critic loại (REJECT)`}
+                  </Button>
+                  {showRejected ? (
+                    <div className="grid gap-2 md:grid-cols-2">
+                      {researchReport.rejected_candidates.map((rej) => (
+                        <div
+                          key={rej.topic_id}
+                          className="rounded-xl border border-neg/30 bg-neg/5 p-3 text-xs space-y-1"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <Badge tone="red">REJECT · {rej.overall_score}/100</Badge>
+                            <span className="text-ink-mute">{rej.archetype_label}</span>
+                          </div>
+                          <div className="font-medium text-ink">{rej.title}</div>
+                          <p className="text-ink-dim">{rej.verdict_rationale}</p>
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          ) : (
+            <div className="rounded-xl border border-dashed border-edge bg-surface px-4 py-3 text-xs text-ink-dim">
+              Bấm <span className="font-medium text-ink">Chạy Research AI</span> để quét dữ liệu thật
+              từ YouTube Outlier, Google Trends, Reddit và để Đơn vị AI Critic độc lập thẩm định
+              từng ý tưởng trước khi tốn credit Flow.
+            </div>
+          )}
         </Card>
 
         {/* Collapsible 6-step Guide */}
@@ -741,7 +950,7 @@ export function FlowStudioPage() {
         ) : visiblePacks.length === 0 || !activePack ? (
           <EmptyState
             lead="Chưa có kịch bản Flow nào trong bộ lọc này"
-            detail="Bấm 'Chuẩn bị gói 50 cr hôm nay' hoặc chọn 1 chủ đề từ Bộ não Săn Chủ đề ở trên."
+            detail="Chạy Research AI hoặc bấm 'Chuẩn bị gói 50 cr hôm nay' ở trên để tạo kịch bản đầu tiên."
             frameLabel="FLOW STUDIO"
           />
         ) : (
@@ -834,10 +1043,20 @@ export function FlowStudioPage() {
                       <Badge tone="neutral">{activePack.aspect_ratio}</Badge>
                       <Badge tone="emerald">{activePack.credit_estimate} credits</Badge>
                       <Badge tone="neutral">Điểm {activePack.topic_score}/100</Badge>
+                      {activePack.verdict ? (
+                        <Badge tone={activePack.verdict === 'STRONG_GO' ? 'emerald' : 'amber'}>
+                          {activePack.verdict}
+                        </Badge>
+                      ) : null}
                       <Badge tone="amber">containsSyntheticMedia = True</Badge>
                     </div>
                     <h2 className="text-lg font-medium text-ink">{activePack.title}</h2>
                     <p className="text-xs leading-relaxed text-ink-dim">{activePack.logline}</p>
+                    {activePack.evaluator_unit ? (
+                      <p className="text-[11px] text-ink-mute">
+                        Thẩm định bởi: {activePack.evaluator_unit}
+                      </p>
+                    ) : null}
                     {activePack.sequel_hook ? (
                       <p className="text-xs text-accent">
                         Tiềm năng tập tiếp theo: {activePack.sequel_hook}
