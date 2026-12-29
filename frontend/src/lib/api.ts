@@ -2002,12 +2002,29 @@ export type FlowActionType = 'veo_i2v' | 'veo_extend_chain' | 'local_sim_cutaway
 export type FlowFormatMode = 'short_3d' | 'hybrid_longform'
 export type FlowScheduleSlot = 'daily_50cr' | 'weekend_longform' | 'adhoc'
 export type FlowChannelRotation = 'alternate' | 'US' | 'JP'
+export type FlowVerdict = 'STRONG_GO' | 'REVISE' | 'REJECT'
 
 export interface FlowArchetypeInfo {
   id: string
   label: string
   description: string
   ideal_for: string
+}
+
+export interface FlowResearchSignal {
+  signal_id: string
+  source: 'youtube_outlier' | 'google_trends' | 'reddit_community' | 'channel_memory'
+  market_region: 'US' | 'JP'
+  title: string
+  summary: string
+  url: string
+  query: string
+  views: number
+  subscribers: number
+  outlier_ratio: number
+  views_per_day: number
+  engagement_rate: number
+  published_at: string
 }
 
 export interface FlowTopicCandidate {
@@ -2025,20 +2042,41 @@ export interface FlowTopicCandidate {
   location_1_lighting: string
   location_2_name: string
   location_2_lighting: string
-  why_it_works: string
   sequel_hook: string
-  hook_power: number
-  visual_wow_for_veo: number
-  series_expansion_score: number
-  brand_safety_score: number
-  overall_score: number
-  source: 'curated_brain' | 'gemini_scout'
   recommended_format: FlowFormatMode
+  evidence_refs: string[]
+  verdict: FlowVerdict
+  overall_score: number
+  hook_2s_score: number
+  retention_replay_score: number
+  veo_feasibility_score: number
+  series_potential_score: number
+  audience_fit_score: number
+  brand_safety_score: number
+  policy_flags: string[]
+  strengths: string[]
+  weaknesses: string[]
+  veo_risks: string[]
+  improvement_tip: string
+  evidence_alignment: string
+  verdict_rationale: string
+  evaluator_unit: string
+  evaluated_at: string
+  why_it_works: string
 }
 
-export interface FlowTopicDiscoverResponse {
-  archetypes: FlowArchetypeInfo[]
+export interface FlowTopicResearchReport {
+  status: 'ok' | 'unavailable'
+  status_message: string
+  market_region: 'US' | 'JP'
+  researched_at: string
+  evaluator_unit: string
+  source_status: Record<string, string>
+  raw_signals: FlowResearchSignal[]
+  approved_candidates: FlowTopicCandidate[]
+  rejected_candidates: FlowTopicCandidate[]
   candidates: FlowTopicCandidate[]
+  archetypes: FlowArchetypeInfo[]
 }
 
 export interface FlowDailyAutoprepConfig {
@@ -2055,6 +2093,7 @@ export interface FlowDailyAutoprepConfig {
 export interface FlowRunDailyResponse {
   created: boolean
   reason: string
+  detail?: string
   today_date: string
   pack: FlowSeriesPack | null
 }
@@ -2120,6 +2159,8 @@ export interface FlowSeriesPack {
   target_date: string
   archetype: string
   topic_score: number
+  verdict: string
+  evaluator_unit: string
   sequel_hook: string
   created_at: string
   character_anchor: FlowCharacterAnchor
@@ -2182,9 +2223,20 @@ export const discoverFlowTopics = (payload: {
   format_mode: FlowFormatMode
   keyword?: string
   limit?: number
-  use_ai?: boolean
 }) =>
-  api<FlowTopicDiscoverResponse>('/flow-studio/topics/discover', {
+  api<FlowTopicResearchReport>('/flow-studio/topics/discover', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+
+export const evaluateCustomFlowTopic = (payload: {
+  title: string
+  market_region: 'US' | 'JP'
+  format_mode: FlowFormatMode
+  notes?: string
+}) =>
+  api<FlowTopicCandidate>('/flow-studio/topics/evaluate-custom', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
