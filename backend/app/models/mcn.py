@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import JSON, Boolean, Float, ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
@@ -150,6 +151,27 @@ class CreativeFingerprint(IdMixin, TimestampMixin, Base):
     title: Mapped[str] = mapped_column(String(300), default="", nullable=False)
     hook: Mapped[str] = mapped_column(Text, default="", nullable=False)
     content_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    concept_key: Mapped[str] = mapped_column(
+        String(80), default="", server_default="", nullable=False, index=True
+    )
+    map_variant: Mapped[str] = mapped_column(
+        String(80), default="", server_default="", nullable=False
+    )
+    layout_structure: Mapped[str] = mapped_column(
+        String(100), default="", server_default="", nullable=False, index=True
+    )
+    topic_summary: Mapped[str] = mapped_column(
+        Text, default="", server_default="", nullable=False
+    )
+    mechanics_json: Mapped[list[str]] = mapped_column(
+        JSON, default=list, server_default="[]", nullable=False
+    )
+    composition_json: Mapped[dict[str, Any]] = mapped_column(
+        JSON, default=dict, server_default="{}", nullable=False
+    )
+    provider: Mapped[str] = mapped_column(
+        String(60), default="", server_default="", nullable=False
+    )
 
 
 class SystemAlert(IdMixin, TimestampMixin, Base):
