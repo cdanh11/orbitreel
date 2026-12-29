@@ -181,7 +181,8 @@ def _verify_drive_upload(file_id: str, mp4_path: Path) -> None:
         remote_md5 = str(raw_md5).strip().lower()
         if remote_md5 != local_md5.lower():
             raise RuntimeError(
-                f"Drive md5Checksum mismatch cho {mp4_path.name}: local={local_md5}, remote={remote_md5}"
+                f"Drive md5Checksum mismatch cho {mp4_path.name}: "
+                f"local={local_md5}, remote={remote_md5}"
             )
 
 
