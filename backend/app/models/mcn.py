@@ -33,7 +33,9 @@ class PublishRecord(IdMixin, TimestampMixin, Base):
             "channel_id",
             "content_sha256",
             unique=True,
-            sqlite_where=text("content_sha256 IS NOT NULL AND status NOT IN ('failed', 'simulated')"),
+            sqlite_where=text(
+                "content_sha256 IS NOT NULL AND status NOT IN ('failed', 'simulated')"
+            ),
         ),
     )
 
