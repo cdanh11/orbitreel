@@ -171,6 +171,8 @@ def _trace_quicksort(arr: list[int]) -> AlgoTrace:
         stack.append((lo, j))
         stack.append((j + 1, hi))
 
+    record(0, max(0, len(a.data) - 1))
+
     return AlgoTrace(
         name="QUICKSORT · HOARE",
         display_name="Hoare QuickSort",
