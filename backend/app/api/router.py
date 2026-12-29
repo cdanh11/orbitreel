@@ -9,6 +9,7 @@ from app.api.routes import (
     dashboard,
     distribution,
     doctor,
+    flow_studio,
     jobs,
     mcn,
     music,
@@ -38,3 +39,4 @@ api_router.include_router(distribution.router)
 api_router.include_router(dashboard.router)
 api_router.include_router(schedules.router)
 api_router.include_router(storybook.router)
+api_router.include_router(flow_studio.router)
