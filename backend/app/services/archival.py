@@ -53,6 +53,9 @@ def _extract_items(payload: Any) -> list[dict[str, Any]]:
 
 def _gdrive_bin() -> str:
     """Resolve gdrive binary respecting exact PATH directory order (shim .cmd before raw .exe)."""
+    which_hit = shutil.which("gdrive")
+    if which_hit and not Path(which_hit).is_file():
+        return which_hit
     path_env = os.environ.get("PATH", "")
     for raw_dir in path_env.split(os.pathsep):
         d = raw_dir.strip().strip('"')
@@ -63,7 +66,7 @@ def _gdrive_bin() -> str:
             candidate = base / name
             if candidate.is_file():
                 return str(candidate)
-    return shutil.which("gdrive") or "gdrive"
+    return which_hit or "gdrive"
 
 
 def check_gdrive_auth() -> tuple[bool, str]:
