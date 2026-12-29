@@ -20,3 +20,6 @@ description: Mandatory atomic Git commit discipline: commit each completed file 
 
 5. **Local Commits Only**:
    - Never run `git push` to remote unless the user explicitly asks.
+
+6. **Commit Author Identity**:
+   - Always use local Git author `cdanh <danhcong6205@gmail.com>` (`git config user.name "cdanh"` and `git config user.email "danhcong6205@gmail.com"`) so commits are attributed to GitHub account `cdanh11`.
