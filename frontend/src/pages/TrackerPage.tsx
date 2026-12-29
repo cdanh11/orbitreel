@@ -14,10 +14,13 @@ import { useToast } from '../components/ToastProvider'
 import { Badge, Button, Card, Select, SkeletonCard, type BadgeTone } from '../components/ui'
 import {
   getAutopilot12hStatus,
+  getDistributionQueue,
   getYoutubeLiveTracker,
   toggleAutopilot12h,
+  toggleCommerceAutoInject,
   triggerAutopilot12hNow,
   type Autopilot12hStatus,
+  type DistributionQueueResponse,
   type YoutubeLiveTrackerResponse,
 } from '../lib/api'
 import { formatDateTime } from '../lib/format'
@@ -47,10 +50,12 @@ export function TrackerPage() {
 
   const [data, setData] = useState<YoutubeLiveTrackerResponse | null>(null)
   const [autopilot, setAutopilot] = useState<Autopilot12hStatus | null>(null)
+  const [distribution, setDistribution] = useState<DistributionQueueResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [togglingAp, setTogglingAp] = useState(false)
   const [runningAp, setRunningAp] = useState(false)
+  const [togglingCommerce, setTogglingCommerce] = useState(false)
 
   const [regionFilter, setRegionFilter] = useState<string>('all')
   const [categoryFilter, setCategoryFilter] = useState<string>('all')
@@ -60,12 +65,14 @@ export function TrackerPage() {
     async (refresh = false) => {
       if (refresh) setRefreshing(true)
       try {
-        const [res, ap] = await Promise.all([
+        const [res, ap, dist] = await Promise.all([
           getYoutubeLiveTracker(refresh),
           getAutopilot12hStatus().catch(() => null),
+          getDistributionQueue().catch(() => null),
         ])
         setData(res)
         if (ap) setAutopilot(ap)
+        if (dist) setDistribution(dist)
         if (refresh) {
           toast.success('Đã đồng bộ số liệu YouTube mới nhất')
         }
@@ -102,6 +109,33 @@ export function TrackerPage() {
       toast.error(exc instanceof Error ? exc.message : String(exc))
     } finally {
       setRunningAp(false)
+    }
+  }
+
+  const handleToggleCommerce = async () => {
+    const current = distribution?.monetization_auto_inject ?? false
+    setTogglingCommerce(true)
+    try {
+      const res = await toggleCommerceAutoInject(!current)
+      setDistribution((prev) =>
+        prev
+          ? { ...prev, monetization_auto_inject: res.monetization_auto_inject }
+          : {
+              platform_counts: {},
+              queue_items: [],
+              offers_summary: { total_offers: 0, active_offers: 0, total_clicks: 0 },
+              monetization_auto_inject: res.monetization_auto_inject,
+            },
+      )
+      toast.success(
+        res.monetization_auto_inject
+          ? 'Đã bật Auto-Inject CTA cho Pha D'
+          : 'Đã tắt Auto-Inject CTA',
+      )
+    } catch (exc) {
+      toast.error(exc instanceof Error ? exc.message : String(exc))
+    } finally {
+      setTogglingCommerce(false)
     }
   }
 
@@ -274,6 +308,176 @@ export function TrackerPage() {
             </Card>
           ) : null}
 
+          {/* 4-Platform Distribution Matrix & Phase D Monetization */}
+          <div className="grid gap-4 lg:grid-cols-3">
+            <Card className="p-4 lg:col-span-2">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <IconRadar size={16} className="text-accent" />
+                  <h2 className="text-sm font-semibold text-ink">
+                    Ma trận Phân phối 4 Nền tảng (YouTube · Facebook · Instagram · X)
+                  </h2>
+                </div>
+                <span className="font-mono text-[11px] text-ink-mute">
+                  Hàng đợi: {distribution?.queue_items.length ?? 0} mục
+                </span>
+              </div>
+
+              <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                {[
+                  { key: 'youtube', label: 'YouTube' },
+                  { key: 'facebook', label: 'Facebook' },
+                  { key: 'instagram', label: 'Instagram' },
+                  { key: 'x', label: 'X' },
+                ].map((plat) => {
+                  const counts = distribution?.platform_counts?.[plat.key] ??
+                    distribution?.platform_counts?.[plat.label] ?? {
+                      queued: 0,
+                      scheduled: 0,
+                      published: 0,
+                    }
+                  return (
+                    <div
+                      key={plat.key}
+                      className="rounded-lg border border-edge bg-deep/60 p-3 text-xs"
+                    >
+                      <div className="font-semibold text-ink">{plat.label}</div>
+                      <div className="mt-2 space-y-1">
+                        <div className="flex items-center justify-between">
+                          <span className="text-ink-mute">Chờ đăng</span>
+                          <span className="font-mono font-semibold text-amber-300 tabular-nums">
+                            {fmtNum(counts.queued)}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <span className="text-ink-mute">Đã lên lịch</span>
+                          <span className="font-mono font-semibold text-violet-300 tabular-nums">
+                            {fmtNum(counts.scheduled)}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <span className="text-ink-mute">Đã đăng</span>
+                          <span className="font-mono font-semibold text-emerald-300 tabular-nums">
+                            {fmtNum(counts.published)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+
+              {(distribution?.queue_items.length ?? 0) > 0 ? (
+                <div className="mt-3 space-y-1.5 border-t border-edge/70 pt-3">
+                  <div className="text-[11px] font-medium text-ink-mute uppercase">
+                    Hàng đợi phân phối gần đây
+                  </div>
+                  <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
+                    {distribution!.queue_items.map((item) => (
+                      <div
+                        key={item.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-edge/70 bg-panel/50 px-3 py-2 text-xs"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <Badge tone="neutral" className="font-mono text-[10px] uppercase">
+                              {item.platform}
+                            </Badge>
+                            <Badge
+                              tone={
+                                item.status === 'published'
+                                  ? 'emerald'
+                                  : item.status === 'scheduled'
+                                    ? 'violet'
+                                    : 'amber'
+                              }
+                              className="text-[10px]"
+                            >
+                              {item.status}
+                            </Badge>
+                            <span className="truncate font-medium text-ink">{item.title}</span>
+                          </div>
+                          {item.copy_preview ? (
+                            <div className="mt-0.5 truncate text-[11px] text-ink-mute">
+                              {item.copy_preview}
+                            </div>
+                          ) : null}
+                        </div>
+                        <div className="flex items-center gap-2 font-mono text-[11px] text-ink-dim">
+                          <span>
+                            {item.scheduled_at
+                              ? formatDateTime(item.scheduled_at)
+                              : formatDateTime(item.created_at)}
+                          </span>
+                          {item.remote_url ? (
+                            <a
+                              href={item.remote_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 rounded border border-edge px-1.5 py-0.5 text-[10px] text-ink-dim hover:border-accent hover:text-ink"
+                            >
+                              <IconExternal size={10} />
+                            </a>
+                          ) : null}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+            </Card>
+
+            <Card className="flex flex-col justify-between p-4">
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <IconSparkles size={16} className="text-amber-300" />
+                    <h2 className="text-sm font-semibold text-ink">
+                      Tầng Kiếm tiền & Offer (Pha D — Mặc định TẮT)
+                    </h2>
+                  </div>
+                </div>
+
+                <div className="mt-3 grid grid-cols-3 gap-2 rounded-lg border border-edge bg-deep/60 p-2.5 text-center">
+                  <div>
+                    <div className="text-[10px] text-ink-mute uppercase">Tổng Offer</div>
+                    <div className="font-mono text-base font-semibold text-ink tabular-nums">
+                      {fmtNum(distribution?.offers_summary.total_offers ?? 0)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] text-ink-mute uppercase">Đang bật</div>
+                    <div className="font-mono text-base font-semibold text-emerald-300 tabular-nums">
+                      {fmtNum(distribution?.offers_summary.active_offers ?? 0)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] text-ink-mute uppercase">Lượt click</div>
+                    <div className="font-mono text-base font-semibold text-amber-300 tabular-nums">
+                      {fmtNum(distribution?.offers_summary.total_clicks ?? 0)}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-4 flex items-center justify-between gap-2 border-t border-edge/70 pt-3">
+                <Badge tone={distribution?.monetization_auto_inject ? 'emerald' : 'neutral'}>
+                  {distribution?.monetization_auto_inject ? 'ĐANG BẬT' : 'ĐANG TẮT'}
+                </Badge>
+                <Button
+                  variant={distribution?.monetization_auto_inject ? 'primary' : 'ghost'}
+                  size="sm"
+                  onClick={() => void handleToggleCommerce()}
+                  disabled={togglingCommerce}
+                >
+                  {distribution?.monetization_auto_inject
+                    ? 'Auto-Inject CTA: ĐANG BẬT'
+                    : 'Auto-Inject CTA: ĐANG TẮT'}
+                </Button>
+              </div>
+            </Card>
+          </div>
+
           {/* Channel Comparison Grid */}
           <div className="grid gap-4 md:grid-cols-2">
             {(data?.channels ?? []).map((ch, idx) => (
@@ -286,6 +490,176 @@ export function TrackerPage() {
                           {ch.fleet_code}
                         </Badge>
                       ) : null}
+
+          {/* 4-Platform Distribution Matrix & Phase D Monetization */}
+          <div className="grid gap-4 lg:grid-cols-3">
+            <Card className="p-4 lg:col-span-2">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <IconRadar size={16} className="text-accent" />
+                  <h2 className="text-sm font-semibold text-ink">
+                    Ma trận Phân phối 4 Nền tảng (YouTube · Facebook · Instagram · X)
+                  </h2>
+                </div>
+                <span className="font-mono text-[11px] text-ink-mute">
+                  Hàng đợi: {distribution?.queue_items.length ?? 0} mục
+                </span>
+              </div>
+
+              <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                {[
+                  { key: 'youtube', label: 'YouTube' },
+                  { key: 'facebook', label: 'Facebook' },
+                  { key: 'instagram', label: 'Instagram' },
+                  { key: 'x', label: 'X' },
+                ].map((plat) => {
+                  const counts = distribution?.platform_counts?.[plat.key] ??
+                    distribution?.platform_counts?.[plat.label] ?? {
+                      queued: 0,
+                      scheduled: 0,
+                      published: 0,
+                    }
+                  return (
+                    <div
+                      key={plat.key}
+                      className="rounded-lg border border-edge bg-deep/60 p-3 text-xs"
+                    >
+                      <div className="font-semibold text-ink">{plat.label}</div>
+                      <div className="mt-2 space-y-1">
+                        <div className="flex items-center justify-between">
+                          <span className="text-ink-mute">Chờ đăng</span>
+                          <span className="font-mono font-semibold text-amber-300 tabular-nums">
+                            {fmtNum(counts.queued)}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <span className="text-ink-mute">Đã lên lịch</span>
+                          <span className="font-mono font-semibold text-violet-300 tabular-nums">
+                            {fmtNum(counts.scheduled)}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <span className="text-ink-mute">Đã đăng</span>
+                          <span className="font-mono font-semibold text-emerald-300 tabular-nums">
+                            {fmtNum(counts.published)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+
+              {(distribution?.queue_items.length ?? 0) > 0 ? (
+                <div className="mt-3 space-y-1.5 border-t border-edge/70 pt-3">
+                  <div className="text-[11px] font-medium text-ink-mute uppercase">
+                    Hàng đợi phân phối gần đây
+                  </div>
+                  <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
+                    {distribution!.queue_items.map((item) => (
+                      <div
+                        key={item.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-edge/70 bg-panel/50 px-3 py-2 text-xs"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <Badge tone="neutral" className="font-mono text-[10px] uppercase">
+                              {item.platform}
+                            </Badge>
+                            <Badge
+                              tone={
+                                item.status === 'published'
+                                  ? 'emerald'
+                                  : item.status === 'scheduled'
+                                    ? 'violet'
+                                    : 'amber'
+                              }
+                              className="text-[10px]"
+                            >
+                              {item.status}
+                            </Badge>
+                            <span className="truncate font-medium text-ink">{item.title}</span>
+                          </div>
+                          {item.copy_preview ? (
+                            <div className="mt-0.5 truncate text-[11px] text-ink-mute">
+                              {item.copy_preview}
+                            </div>
+                          ) : null}
+                        </div>
+                        <div className="flex items-center gap-2 font-mono text-[11px] text-ink-dim">
+                          <span>
+                            {item.scheduled_at
+                              ? formatDateTime(item.scheduled_at)
+                              : formatDateTime(item.created_at)}
+                          </span>
+                          {item.remote_url ? (
+                            <a
+                              href={item.remote_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 rounded border border-edge px-1.5 py-0.5 text-[10px] text-ink-dim hover:border-accent hover:text-ink"
+                            >
+                              <IconExternal size={10} />
+                            </a>
+                          ) : null}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+            </Card>
+
+            <Card className="flex flex-col justify-between p-4">
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <IconSparkles size={16} className="text-amber-300" />
+                    <h2 className="text-sm font-semibold text-ink">
+                      Tầng Kiếm tiền & Offer (Pha D — Mặc định TẮT)
+                    </h2>
+                  </div>
+                </div>
+
+                <div className="mt-3 grid grid-cols-3 gap-2 rounded-lg border border-edge bg-deep/60 p-2.5 text-center">
+                  <div>
+                    <div className="text-[10px] text-ink-mute uppercase">Tổng Offer</div>
+                    <div className="font-mono text-base font-semibold text-ink tabular-nums">
+                      {fmtNum(distribution?.offers_summary.total_offers ?? 0)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] text-ink-mute uppercase">Đang bật</div>
+                    <div className="font-mono text-base font-semibold text-emerald-300 tabular-nums">
+                      {fmtNum(distribution?.offers_summary.active_offers ?? 0)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] text-ink-mute uppercase">Lượt click</div>
+                    <div className="font-mono text-base font-semibold text-amber-300 tabular-nums">
+                      {fmtNum(distribution?.offers_summary.total_clicks ?? 0)}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-4 flex items-center justify-between gap-2 border-t border-edge/70 pt-3">
+                <Badge tone={distribution?.monetization_auto_inject ? 'emerald' : 'neutral'}>
+                  {distribution?.monetization_auto_inject ? 'ĐANG BẬT' : 'ĐANG TẮT'}
+                </Badge>
+                <Button
+                  variant={distribution?.monetization_auto_inject ? 'primary' : 'ghost'}
+                  size="sm"
+                  onClick={() => void handleToggleCommerce()}
+                  disabled={togglingCommerce}
+                >
+                  {distribution?.monetization_auto_inject
+                    ? 'Auto-Inject CTA: ĐANG BẬT'
+                    : 'Auto-Inject CTA: ĐANG TẮT'}
+                </Button>
+              </div>
+            </Card>
+          </div>
                       <Badge tone={regionTone(ch.market_region)} className="font-mono text-[10px]">
                         {ch.market_region}
                       </Badge>
@@ -336,6 +710,213 @@ export function TrackerPage() {
                   </div>
                   <div className="mt-1 truncate font-medium text-ink">{ch.top_video_title}</div>
                 </div>
+
+                {Array.isArray(ch.top_geographies) && ch.top_geographies.length > 0 ? (
+                  <div className="mt-3 rounded-lg border border-edge/70 bg-deep/40 px-3 py-2.5 text-xs">
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <span className="font-medium text-ink-dim">Top Geographies (90 ngày)</span>
+                      <Badge
+                        tone={(ch.target_market_share_pct ?? 0) >= 35 ? 'emerald' : 'amber'}
+                        className="font-mono text-[10px]"
+                      >
+                        Đúng tệp {ch.market_region}: {(ch.target_market_share_pct ?? 0).toFixed(1)}%
+                      </Badge>
+                    </div>
+                    <div className="space-y-1.5">
+                      {ch.top_geographies.slice(0, 5).map((geo) => {
+                        const isTarget = geo.country === ch.market_region
+                        return (
+                          <div key={geo.country} className="space-y-0.5">
+                            <div className="flex items-center justify-between font-mono text-[11px]">
+                              <span className={isTarget ? 'font-semibold text-emerald-300' : 'text-ink-dim'}>
+                                {geo.country}
+                              </span>
+                              <span className="text-ink-mute tabular-nums">
+                                {fmtNum(geo.views)} ({geo.share_pct.toFixed(1)}%)
+                              </span>
+                            </div>
+                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-panel">
+                              <div
+                                className={`h-full rounded-full ${isTarget ? 'bg-emerald-400' : 'bg-accent/60'}`}
+                                style={{ width: `${Math.max(3, Math.min(100, geo.share_pct))}%` }}
+                              />
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+                ) : null}
+
+          {/* 4-Platform Distribution Matrix & Phase D Monetization */}
+          <div className="grid gap-4 lg:grid-cols-3">
+            <Card className="p-4 lg:col-span-2">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <IconRadar size={16} className="text-accent" />
+                  <h2 className="text-sm font-semibold text-ink">
+                    Ma trận Phân phối 4 Nền tảng (YouTube · Facebook · Instagram · X)
+                  </h2>
+                </div>
+                <span className="font-mono text-[11px] text-ink-mute">
+                  Hàng đợi: {distribution?.queue_items.length ?? 0} mục
+                </span>
+              </div>
+
+              <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                {[
+                  { key: 'youtube', label: 'YouTube' },
+                  { key: 'facebook', label: 'Facebook' },
+                  { key: 'instagram', label: 'Instagram' },
+                  { key: 'x', label: 'X' },
+                ].map((plat) => {
+                  const counts = distribution?.platform_counts?.[plat.key] ??
+                    distribution?.platform_counts?.[plat.label] ?? {
+                      queued: 0,
+                      scheduled: 0,
+                      published: 0,
+                    }
+                  return (
+                    <div
+                      key={plat.key}
+                      className="rounded-lg border border-edge bg-deep/60 p-3 text-xs"
+                    >
+                      <div className="font-semibold text-ink">{plat.label}</div>
+                      <div className="mt-2 space-y-1">
+                        <div className="flex items-center justify-between">
+                          <span className="text-ink-mute">Chờ đăng</span>
+                          <span className="font-mono font-semibold text-amber-300 tabular-nums">
+                            {fmtNum(counts.queued)}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <span className="text-ink-mute">Đã lên lịch</span>
+                          <span className="font-mono font-semibold text-violet-300 tabular-nums">
+                            {fmtNum(counts.scheduled)}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <span className="text-ink-mute">Đã đăng</span>
+                          <span className="font-mono font-semibold text-emerald-300 tabular-nums">
+                            {fmtNum(counts.published)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+
+              {(distribution?.queue_items.length ?? 0) > 0 ? (
+                <div className="mt-3 space-y-1.5 border-t border-edge/70 pt-3">
+                  <div className="text-[11px] font-medium text-ink-mute uppercase">
+                    Hàng đợi phân phối gần đây
+                  </div>
+                  <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
+                    {distribution!.queue_items.map((item) => (
+                      <div
+                        key={item.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-edge/70 bg-panel/50 px-3 py-2 text-xs"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <Badge tone="neutral" className="font-mono text-[10px] uppercase">
+                              {item.platform}
+                            </Badge>
+                            <Badge
+                              tone={
+                                item.status === 'published'
+                                  ? 'emerald'
+                                  : item.status === 'scheduled'
+                                    ? 'violet'
+                                    : 'amber'
+                              }
+                              className="text-[10px]"
+                            >
+                              {item.status}
+                            </Badge>
+                            <span className="truncate font-medium text-ink">{item.title}</span>
+                          </div>
+                          {item.copy_preview ? (
+                            <div className="mt-0.5 truncate text-[11px] text-ink-mute">
+                              {item.copy_preview}
+                            </div>
+                          ) : null}
+                        </div>
+                        <div className="flex items-center gap-2 font-mono text-[11px] text-ink-dim">
+                          <span>
+                            {item.scheduled_at
+                              ? formatDateTime(item.scheduled_at)
+                              : formatDateTime(item.created_at)}
+                          </span>
+                          {item.remote_url ? (
+                            <a
+                              href={item.remote_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 rounded border border-edge px-1.5 py-0.5 text-[10px] text-ink-dim hover:border-accent hover:text-ink"
+                            >
+                              <IconExternal size={10} />
+                            </a>
+                          ) : null}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+            </Card>
+
+            <Card className="flex flex-col justify-between p-4">
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <IconSparkles size={16} className="text-amber-300" />
+                    <h2 className="text-sm font-semibold text-ink">
+                      Tầng Kiếm tiền & Offer (Pha D — Mặc định TẮT)
+                    </h2>
+                  </div>
+                </div>
+
+                <div className="mt-3 grid grid-cols-3 gap-2 rounded-lg border border-edge bg-deep/60 p-2.5 text-center">
+                  <div>
+                    <div className="text-[10px] text-ink-mute uppercase">Tổng Offer</div>
+                    <div className="font-mono text-base font-semibold text-ink tabular-nums">
+                      {fmtNum(distribution?.offers_summary.total_offers ?? 0)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] text-ink-mute uppercase">Đang bật</div>
+                    <div className="font-mono text-base font-semibold text-emerald-300 tabular-nums">
+                      {fmtNum(distribution?.offers_summary.active_offers ?? 0)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] text-ink-mute uppercase">Lượt click</div>
+                    <div className="font-mono text-base font-semibold text-amber-300 tabular-nums">
+                      {fmtNum(distribution?.offers_summary.total_clicks ?? 0)}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-4 flex items-center justify-between gap-2 border-t border-edge/70 pt-3">
+                <Badge tone={distribution?.monetization_auto_inject ? 'emerald' : 'neutral'}>
+                  {distribution?.monetization_auto_inject ? 'ĐANG BẬT' : 'ĐANG TẮT'}
+                </Badge>
+                <Button
+                  variant={distribution?.monetization_auto_inject ? 'primary' : 'ghost'}
+                  size="sm"
+                  onClick={() => void handleToggleCommerce()}
+                  disabled={togglingCommerce}
+                >
+                  {distribution?.monetization_auto_inject
+                    ? 'Auto-Inject CTA: ĐANG BẬT'
+                    : 'Auto-Inject CTA: ĐANG TẮT'}
+                </Button>
+              </div>
+            </Card>
+          </div>
               </Card>
             ))}
           </div>
@@ -362,6 +943,176 @@ export function TrackerPage() {
                           {cat.is_winner ? (
                             <Badge tone="emerald">Đang dẫn đầu</Badge>
                           ) : null}
+
+          {/* 4-Platform Distribution Matrix & Phase D Monetization */}
+          <div className="grid gap-4 lg:grid-cols-3">
+            <Card className="p-4 lg:col-span-2">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <IconRadar size={16} className="text-accent" />
+                  <h2 className="text-sm font-semibold text-ink">
+                    Ma trận Phân phối 4 Nền tảng (YouTube · Facebook · Instagram · X)
+                  </h2>
+                </div>
+                <span className="font-mono text-[11px] text-ink-mute">
+                  Hàng đợi: {distribution?.queue_items.length ?? 0} mục
+                </span>
+              </div>
+
+              <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                {[
+                  { key: 'youtube', label: 'YouTube' },
+                  { key: 'facebook', label: 'Facebook' },
+                  { key: 'instagram', label: 'Instagram' },
+                  { key: 'x', label: 'X' },
+                ].map((plat) => {
+                  const counts = distribution?.platform_counts?.[plat.key] ??
+                    distribution?.platform_counts?.[plat.label] ?? {
+                      queued: 0,
+                      scheduled: 0,
+                      published: 0,
+                    }
+                  return (
+                    <div
+                      key={plat.key}
+                      className="rounded-lg border border-edge bg-deep/60 p-3 text-xs"
+                    >
+                      <div className="font-semibold text-ink">{plat.label}</div>
+                      <div className="mt-2 space-y-1">
+                        <div className="flex items-center justify-between">
+                          <span className="text-ink-mute">Chờ đăng</span>
+                          <span className="font-mono font-semibold text-amber-300 tabular-nums">
+                            {fmtNum(counts.queued)}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <span className="text-ink-mute">Đã lên lịch</span>
+                          <span className="font-mono font-semibold text-violet-300 tabular-nums">
+                            {fmtNum(counts.scheduled)}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <span className="text-ink-mute">Đã đăng</span>
+                          <span className="font-mono font-semibold text-emerald-300 tabular-nums">
+                            {fmtNum(counts.published)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+
+              {(distribution?.queue_items.length ?? 0) > 0 ? (
+                <div className="mt-3 space-y-1.5 border-t border-edge/70 pt-3">
+                  <div className="text-[11px] font-medium text-ink-mute uppercase">
+                    Hàng đợi phân phối gần đây
+                  </div>
+                  <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
+                    {distribution!.queue_items.map((item) => (
+                      <div
+                        key={item.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-edge/70 bg-panel/50 px-3 py-2 text-xs"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <Badge tone="neutral" className="font-mono text-[10px] uppercase">
+                              {item.platform}
+                            </Badge>
+                            <Badge
+                              tone={
+                                item.status === 'published'
+                                  ? 'emerald'
+                                  : item.status === 'scheduled'
+                                    ? 'violet'
+                                    : 'amber'
+                              }
+                              className="text-[10px]"
+                            >
+                              {item.status}
+                            </Badge>
+                            <span className="truncate font-medium text-ink">{item.title}</span>
+                          </div>
+                          {item.copy_preview ? (
+                            <div className="mt-0.5 truncate text-[11px] text-ink-mute">
+                              {item.copy_preview}
+                            </div>
+                          ) : null}
+                        </div>
+                        <div className="flex items-center gap-2 font-mono text-[11px] text-ink-dim">
+                          <span>
+                            {item.scheduled_at
+                              ? formatDateTime(item.scheduled_at)
+                              : formatDateTime(item.created_at)}
+                          </span>
+                          {item.remote_url ? (
+                            <a
+                              href={item.remote_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 rounded border border-edge px-1.5 py-0.5 text-[10px] text-ink-dim hover:border-accent hover:text-ink"
+                            >
+                              <IconExternal size={10} />
+                            </a>
+                          ) : null}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+            </Card>
+
+            <Card className="flex flex-col justify-between p-4">
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <IconSparkles size={16} className="text-amber-300" />
+                    <h2 className="text-sm font-semibold text-ink">
+                      Tầng Kiếm tiền & Offer (Pha D — Mặc định TẮT)
+                    </h2>
+                  </div>
+                </div>
+
+                <div className="mt-3 grid grid-cols-3 gap-2 rounded-lg border border-edge bg-deep/60 p-2.5 text-center">
+                  <div>
+                    <div className="text-[10px] text-ink-mute uppercase">Tổng Offer</div>
+                    <div className="font-mono text-base font-semibold text-ink tabular-nums">
+                      {fmtNum(distribution?.offers_summary.total_offers ?? 0)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] text-ink-mute uppercase">Đang bật</div>
+                    <div className="font-mono text-base font-semibold text-emerald-300 tabular-nums">
+                      {fmtNum(distribution?.offers_summary.active_offers ?? 0)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] text-ink-mute uppercase">Lượt click</div>
+                    <div className="font-mono text-base font-semibold text-amber-300 tabular-nums">
+                      {fmtNum(distribution?.offers_summary.total_clicks ?? 0)}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-4 flex items-center justify-between gap-2 border-t border-edge/70 pt-3">
+                <Badge tone={distribution?.monetization_auto_inject ? 'emerald' : 'neutral'}>
+                  {distribution?.monetization_auto_inject ? 'ĐANG BẬT' : 'ĐANG TẮT'}
+                </Badge>
+                <Button
+                  variant={distribution?.monetization_auto_inject ? 'primary' : 'ghost'}
+                  size="sm"
+                  onClick={() => void handleToggleCommerce()}
+                  disabled={togglingCommerce}
+                >
+                  {distribution?.monetization_auto_inject
+                    ? 'Auto-Inject CTA: ĐANG BẬT'
+                    : 'Auto-Inject CTA: ĐANG TẮT'}
+                </Button>
+              </div>
+            </Card>
+          </div>
                           <span className="text-ink-mute">({cat.video_count} video)</span>
                         </div>
                         <div className="font-mono text-ink tabular-nums">
@@ -542,6 +1293,176 @@ export function TrackerPage() {
                       </td>
                     </tr>
                   ) : null}
+
+          {/* 4-Platform Distribution Matrix & Phase D Monetization */}
+          <div className="grid gap-4 lg:grid-cols-3">
+            <Card className="p-4 lg:col-span-2">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <IconRadar size={16} className="text-accent" />
+                  <h2 className="text-sm font-semibold text-ink">
+                    Ma trận Phân phối 4 Nền tảng (YouTube · Facebook · Instagram · X)
+                  </h2>
+                </div>
+                <span className="font-mono text-[11px] text-ink-mute">
+                  Hàng đợi: {distribution?.queue_items.length ?? 0} mục
+                </span>
+              </div>
+
+              <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                {[
+                  { key: 'youtube', label: 'YouTube' },
+                  { key: 'facebook', label: 'Facebook' },
+                  { key: 'instagram', label: 'Instagram' },
+                  { key: 'x', label: 'X' },
+                ].map((plat) => {
+                  const counts = distribution?.platform_counts?.[plat.key] ??
+                    distribution?.platform_counts?.[plat.label] ?? {
+                      queued: 0,
+                      scheduled: 0,
+                      published: 0,
+                    }
+                  return (
+                    <div
+                      key={plat.key}
+                      className="rounded-lg border border-edge bg-deep/60 p-3 text-xs"
+                    >
+                      <div className="font-semibold text-ink">{plat.label}</div>
+                      <div className="mt-2 space-y-1">
+                        <div className="flex items-center justify-between">
+                          <span className="text-ink-mute">Chờ đăng</span>
+                          <span className="font-mono font-semibold text-amber-300 tabular-nums">
+                            {fmtNum(counts.queued)}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <span className="text-ink-mute">Đã lên lịch</span>
+                          <span className="font-mono font-semibold text-violet-300 tabular-nums">
+                            {fmtNum(counts.scheduled)}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <span className="text-ink-mute">Đã đăng</span>
+                          <span className="font-mono font-semibold text-emerald-300 tabular-nums">
+                            {fmtNum(counts.published)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+
+              {(distribution?.queue_items.length ?? 0) > 0 ? (
+                <div className="mt-3 space-y-1.5 border-t border-edge/70 pt-3">
+                  <div className="text-[11px] font-medium text-ink-mute uppercase">
+                    Hàng đợi phân phối gần đây
+                  </div>
+                  <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
+                    {distribution!.queue_items.map((item) => (
+                      <div
+                        key={item.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-edge/70 bg-panel/50 px-3 py-2 text-xs"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <Badge tone="neutral" className="font-mono text-[10px] uppercase">
+                              {item.platform}
+                            </Badge>
+                            <Badge
+                              tone={
+                                item.status === 'published'
+                                  ? 'emerald'
+                                  : item.status === 'scheduled'
+                                    ? 'violet'
+                                    : 'amber'
+                              }
+                              className="text-[10px]"
+                            >
+                              {item.status}
+                            </Badge>
+                            <span className="truncate font-medium text-ink">{item.title}</span>
+                          </div>
+                          {item.copy_preview ? (
+                            <div className="mt-0.5 truncate text-[11px] text-ink-mute">
+                              {item.copy_preview}
+                            </div>
+                          ) : null}
+                        </div>
+                        <div className="flex items-center gap-2 font-mono text-[11px] text-ink-dim">
+                          <span>
+                            {item.scheduled_at
+                              ? formatDateTime(item.scheduled_at)
+                              : formatDateTime(item.created_at)}
+                          </span>
+                          {item.remote_url ? (
+                            <a
+                              href={item.remote_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 rounded border border-edge px-1.5 py-0.5 text-[10px] text-ink-dim hover:border-accent hover:text-ink"
+                            >
+                              <IconExternal size={10} />
+                            </a>
+                          ) : null}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+            </Card>
+
+            <Card className="flex flex-col justify-between p-4">
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <IconSparkles size={16} className="text-amber-300" />
+                    <h2 className="text-sm font-semibold text-ink">
+                      Tầng Kiếm tiền & Offer (Pha D — Mặc định TẮT)
+                    </h2>
+                  </div>
+                </div>
+
+                <div className="mt-3 grid grid-cols-3 gap-2 rounded-lg border border-edge bg-deep/60 p-2.5 text-center">
+                  <div>
+                    <div className="text-[10px] text-ink-mute uppercase">Tổng Offer</div>
+                    <div className="font-mono text-base font-semibold text-ink tabular-nums">
+                      {fmtNum(distribution?.offers_summary.total_offers ?? 0)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] text-ink-mute uppercase">Đang bật</div>
+                    <div className="font-mono text-base font-semibold text-emerald-300 tabular-nums">
+                      {fmtNum(distribution?.offers_summary.active_offers ?? 0)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] text-ink-mute uppercase">Lượt click</div>
+                    <div className="font-mono text-base font-semibold text-amber-300 tabular-nums">
+                      {fmtNum(distribution?.offers_summary.total_clicks ?? 0)}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-4 flex items-center justify-between gap-2 border-t border-edge/70 pt-3">
+                <Badge tone={distribution?.monetization_auto_inject ? 'emerald' : 'neutral'}>
+                  {distribution?.monetization_auto_inject ? 'ĐANG BẬT' : 'ĐANG TẮT'}
+                </Badge>
+                <Button
+                  variant={distribution?.monetization_auto_inject ? 'primary' : 'ghost'}
+                  size="sm"
+                  onClick={() => void handleToggleCommerce()}
+                  disabled={togglingCommerce}
+                >
+                  {distribution?.monetization_auto_inject
+                    ? 'Auto-Inject CTA: ĐANG BẬT'
+                    : 'Auto-Inject CTA: ĐANG TẮT'}
+                </Button>
+              </div>
+            </Card>
+          </div>
                 </tbody>
               </table>
             </div>
