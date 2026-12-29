@@ -223,13 +223,34 @@ export function TrackerPage() {
       subs_per_1k_views_target: 5,
     },
   }
-  const currentSubs = ypp.current_subs ?? summary?.total_subscribers ?? 0
-  const currentWatchHours = ypp.current_watch_hours ?? 0
-  const currentShortsViews = ypp.current_shorts_views_90d ?? summary?.total_views ?? 0
-  const fanFundingPct = ypp.fan_funding_pct ?? Math.min(100, (currentSubs / (ypp.fan_funding_subs_target || 500)) * 100)
-  const fullSubsPct = ypp.full_subs_pct ?? Math.min(100, (currentSubs / (ypp.full_subs_target || 1000)) * 100)
-  const watchHoursPct = ypp.watch_hours_pct ?? Math.min(100, (currentWatchHours / (ypp.watch_hours_target || 8000)) * 100)
-  const shortsViewsPct = ypp.shorts_views_pct ?? Math.min(100, (currentShortsViews / (ypp.shorts_views_90d_target || 20_000_000)) * 100)
+  const currentSubs = Number(ypp.current_subs ?? summary?.total_subscribers ?? 0) || 0
+  const currentWatchHours = Number(ypp.current_watch_hours ?? 0) || 0
+  const currentShortsViews = Number(ypp.current_shorts_views_90d ?? summary?.total_views ?? 0) || 0
+  const fanFundingPct =
+    Number(
+      ypp.fan_funding_subs_pct ??
+        Math.min(100, (currentSubs / (ypp.fan_funding_subs_target || 500)) * 100),
+    ) || 0
+  const fullSubsPct =
+    Number(
+      ypp.full_subs_pct ??
+        Math.min(100, (currentSubs / (ypp.full_subs_target || 1000)) * 100),
+    ) || 0
+  const watchHoursPct =
+    Number(
+      ypp.watch_hours_pct ??
+        Math.min(100, (currentWatchHours / (ypp.watch_hours_target || 8000)) * 100),
+    ) || 0
+  const shortsViewsPct =
+    Number(
+      ypp.shorts_views_90d_pct ??
+        Math.min(100, (currentShortsViews / (ypp.shorts_views_90d_target || 20_000_000)) * 100),
+    ) || 0
+  const currentShortsRetention =
+    ypp.decision_gate_6w?.current_shorts_retention ??
+    ypp.decision_gate_6w?.current_avg_view_percentage
+  const currentLongRetention = ypp.decision_gate_6w?.current_long_retention
+  const currentSubsPer1k = ypp.decision_gate_6w?.current_subs_per_1k_views
 
   return (
     <PageShell
@@ -387,20 +408,20 @@ export function TrackerPage() {
               <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
                 <Badge tone="violet">
                   Shorts Retention &gt; {ypp.decision_gate_6w?.shorts_retention_target ?? 70}%
-                  {ypp.decision_gate_6w?.current_shorts_retention !== undefined
-                    ? ` (Hiện tại: ${ypp.decision_gate_6w.current_shorts_retention.toFixed(1)}%)`
+                  {typeof currentShortsRetention === 'number' && !Number.isNaN(currentShortsRetention)
+                    ? ` (Hiện tại: ${currentShortsRetention.toFixed(1)}%)`
                     : ''}
                 </Badge>
                 <Badge tone="amber">
                   Long Retention &gt; {ypp.decision_gate_6w?.long_retention_target ?? 35}%
-                  {ypp.decision_gate_6w?.current_long_retention !== undefined
-                    ? ` (Hiện tại: ${ypp.decision_gate_6w.current_long_retention.toFixed(1)}%)`
+                  {typeof currentLongRetention === 'number' && !Number.isNaN(currentLongRetention)
+                    ? ` (Hiện tại: ${currentLongRetention.toFixed(1)}%)`
                     : ''}
                 </Badge>
                 <Badge tone="emerald">
                   &gt; {ypp.decision_gate_6w?.subs_per_1k_views_target ?? 5} sub / 1k views
-                  {ypp.decision_gate_6w?.current_subs_per_1k_views !== undefined
-                    ? ` (Hiện tại: ${ypp.decision_gate_6w.current_subs_per_1k_views.toFixed(1)})`
+                  {typeof currentSubsPer1k === 'number' && !Number.isNaN(currentSubsPer1k)
+                    ? ` (Hiện tại: ${currentSubsPer1k.toFixed(1)})`
                     : ''}
                 </Badge>
               </div>
