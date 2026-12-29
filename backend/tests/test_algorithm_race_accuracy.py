@@ -11,6 +11,7 @@ from app.render.algorithm_race import (
     _trace_mergesort,
     _trace_quicksort,
     _trace_radixsort,
+    build_proof_manifest,
 )
 
 
@@ -40,6 +41,36 @@ def test_all_three_algorithms_sort_exactly_and_track_monotonically() -> None:
     lower_bound = n * math.log2(n) * 0.6
     assert qs.total_comparisons >= lower_bound
     assert ms.total_comparisons >= lower_bound
+    # Hoare QuickSort achieves parity (< 3000 accesses on 180 ints)
+    assert qs.total_accesses < 3000
+
+
+def test_build_proof_manifest_schema() -> None:
+    n = 180
+    rng = random.Random(20261231)
+    arr = list(range(1, n + 1))
+    rng.shuffle(arr)
+    ranked = sorted(
+        [_trace_quicksort(arr), _trace_mergesort(arr), _trace_radixsort(arr)],
+        key=lambda t: t.total_accesses,
+    )
+    for idx, tr in enumerate(ranked, start=1):
+        tr.rank = idx
+
+    proof = build_proof_manifest(
+        seed=20261231,
+        n_elements=n,
+        ranked=ranked,
+        video_sha256="deadbeef",
+    )
+    assert proof["verified_sorted"] is True
+    assert proof["measurement_unit"] == "total_array_accesses_reads_plus_writes"
+    assert len(proof["algorithms"]) == 3
+    for item in proof["algorithms"]:
+        assert item["verified_sorted"] is True
+        assert item["time_complexity"]
+        assert item["space_complexity"]
+        assert item["reference_code"]
 
 
 def test_equal_access_speed_bisect_keeps_all_running_lanes_synchronized() -> None:
