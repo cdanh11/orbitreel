@@ -304,6 +304,15 @@ def _verify_media(mp4_path: Path) -> dict[str, Any]:
     return {"duration_s": round(dur, 2), "mean_volume_db": mean_db}
 
 
+def _next_us_golden_publish_at_iso() -> str:
+    """Return next US Prime Time slot (22:00 VN = 15:00Z / 10:00 EST)."""
+    now_vn = datetime.now(VN_TZ)
+    candidate_vn = now_vn.replace(hour=22, minute=0, second=0, microsecond=0)
+    if now_vn >= candidate_vn - timedelta(minutes=15):
+        candidate_vn = candidate_vn + timedelta(days=1)
+    return candidate_vn.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def _upload_public_youtube(
     channel_id: int,
     file_path: Path,
@@ -311,22 +320,30 @@ def _upload_public_youtube(
     description: str,
     tags: list[str],
     category_id: str = "24",
+    default_language: str = "en-US",
+    default_audio_language: str = "en-US",
+    publish_at: str | None = None,
 ) -> str:
     creds = _load_credentials(channel_id)
     if creds is None:
         raise RuntimeError(f"Missing or expired OAuth credentials for channel_id={channel_id}")
     youtube = build("youtube", "v3", credentials=creds)
+    status_obj: dict[str, Any] = {
+        "privacyStatus": "private" if publish_at else "public",
+        "selfDeclaredMadeForKids": False,
+    }
+    if publish_at:
+        status_obj["publishAt"] = publish_at
     body = {
         "snippet": {
             "title": title[:100],
             "description": description[:5000],
             "tags": tags,
             "categoryId": category_id,
+            "defaultLanguage": default_language,
+            "defaultAudioLanguage": default_audio_language,
         },
-        "status": {
-            "privacyStatus": "public",
-            "selfDeclaredMadeForKids": False,
-        },
+        "status": status_obj,
     }
     media = MediaFileUpload(str(file_path), chunksize=4 * 1024 * 1024, resumable=True)
     req = youtube.videos().insert(part="snippet,status", body=body, media_body=media)
@@ -402,12 +419,16 @@ def run_asmr_batch(force: bool = False) -> dict[str, Any]:
         Path(jp_res.output_path).replace(jp_mp4)
         jp_qa = _verify_media(jp_mp4)
 
+        us_publish_at = _next_us_golden_publish_at_iso()
         us_url = _upload_public_youtube(
             channel_id=4,
             file_path=us_mp4,
             title=item["title_en"],
             description=item["desc_en"],
             tags=item["tags_en"],
+            default_language="en-US",
+            default_audio_language="en-US",
+            publish_at=us_publish_at,
         )
         jp_url = _upload_public_youtube(
             channel_id=6,
@@ -415,6 +436,9 @@ def run_asmr_batch(force: bool = False) -> dict[str, Any]:
             title=item["title_ja"],
             description=item["desc_ja"],
             tags=item["tags_ja"],
+            default_language="ja",
+            default_audio_language="ja",
+            publish_at=None,
         )
 
         record = {

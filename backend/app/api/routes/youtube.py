@@ -5,7 +5,7 @@ from __future__ import annotations
 import html
 import logging
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -452,6 +452,47 @@ def _classify_video_category(title: str) -> str:
     return "Other"
 
 
+def _fetch_channel_top_geographies(creds: Any, target_region: str) -> tuple[list[dict[str, Any]], float]:
+    """Query YouTube Analytics API v2 for 90-day country view breakdown."""
+    try:
+        yta = build("youtubeAnalytics", "v2", credentials=creds)
+        end_dt = datetime.now(UTC).date()
+        start_dt = end_dt - timedelta(days=90)
+        rep = (
+            yta.reports()
+            .query(
+                ids="channel==MINE",
+                startDate=start_dt.isoformat(),
+                endDate=end_dt.isoformat(),
+                metrics="views",
+                dimensions="country",
+                sort="-views",
+                maxResults=8,
+            )
+            .execute()
+        )
+        rows = rep.get("rows") or []
+        total_geo_views = sum(int(r[1]) for r in rows if len(r) >= 2)
+        if total_geo_views <= 0:
+            return [], 0.0
+        geo_list: list[dict[str, Any]] = []
+        target_share = 0.0
+        tgt = (target_region or "").strip().upper()
+        for r in rows:
+            if len(r) < 2:
+                continue
+            code = str(r[0]).upper()
+            v_cnt = int(r[1])
+            pct = round((v_cnt / total_geo_views) * 100.0, 1)
+            geo_list.append({"country": code, "views": v_cnt, "share_pct": pct})
+            if code == tgt:
+                target_share = pct
+        return geo_list, target_share
+    except Exception as exc:
+        logger.warning("Analytics top geographies unavailable: %s", exc)
+        return [], 0.0
+
+
 @router.get("/live-tracker")
 def youtube_live_tracker(
     refresh: bool = Query(default=False),
@@ -541,12 +582,14 @@ def youtube_live_tracker(
             ch_total_likes = sum(v["likes"] for v in ch_videos)
             top_v = max(ch_videos, key=lambda x: x["views"], default=None)
             avg_views = round(ch_views / ch_video_count, 1) if ch_video_count > 0 else 0.0
+            region_upper = (ch.market_region or "VN").upper()
+            top_geos, target_share = _fetch_channel_top_geographies(creds, region_upper)
             channel_rows.append(
                 {
                     "channel_id": ch.id,
                     "name": ch.name,
                     "fleet_code": ch.fleet_code or "",
-                    "market_region": (ch.market_region or "VN").upper(),
+                    "market_region": region_upper,
                     "youtube_handle": yt_handle,
                     "subscribers": ch_subs,
                     "total_views": ch_views,
@@ -555,6 +598,8 @@ def youtube_live_tracker(
                     "avg_views_per_video": avg_views,
                     "top_video_title": top_v["title"] if top_v else "—",
                     "top_video_views": top_v["views"] if top_v else 0,
+                    "top_geographies": top_geos,
+                    "target_market_share_pct": target_share,
                 }
             )
         except Exception as exc:

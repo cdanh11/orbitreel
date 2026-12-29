@@ -190,6 +190,18 @@ def exchange_code(
     }
 
 
+def _resolve_youtube_language(market_region: str | None, language: str | None) -> tuple[str, str]:
+    reg = (market_region or "").strip().upper()
+    lang = (language or "").strip().lower()[:2]
+    if reg == "US" or lang == "en":
+        return ("en-US", "en-US")
+    if reg == "JP" or lang == "ja":
+        return ("ja", "ja")
+    if reg == "VN" or lang == "vi":
+        return ("vi", "vi")
+    return ("en-US", "en-US")
+
+
 def _to_yt_iso_utc(dt: datetime | None) -> str | None:
     if dt is None:
         return None
@@ -322,12 +334,19 @@ def upload_scheduled_video(
     if publish_at_iso:
         status_obj["publishAt"] = publish_at_iso
 
+    default_lang, default_audio_lang = _resolve_youtube_language(
+        getattr(channel, "market_region", None),
+        getattr(channel, "language", None),
+    )
+
     body = {
         "snippet": {
             "title": (title or "OrbitReel Video")[:100],
             "description": (description or "")[:5000],
             "tags": clean_tags,
             "categoryId": "22",
+            "defaultLanguage": default_lang,
+            "defaultAudioLanguage": default_audio_lang,
         },
         "status": status_obj,
     }
