@@ -49,8 +49,14 @@ ASMR_ROTATION: list[dict[str, Any]] = [
         "hook_ja": "12層のネオンリング · 全破壊の瞬間まで待って",
         "title_en": "12 Rotating Neon Rings · Can One Ball Shatter All 12? #shorts",
         "title_ja": "【ASMR】12層の回転ネオンリングを全て破壊できるか？ #shorts",
-        "desc_en": "60 FPS neon physics ASMR: watch the accelerating orb shatter all 12 rotating rings. #asmr #satisfying #physics #shorts",
-        "desc_ja": "加速する光の玉が12層のネオンリングを次々と粉砕する60FPS物理ASMR。 #ASMR #癒し #物理シミュレーション #shorts",
+        "desc_en": (
+            "60 FPS neon physics ASMR: watch the accelerating orb shatter all 12 rotating rings. "
+            "#asmr #satisfying #physics #shorts"
+        ),
+        "desc_ja": (
+            "加速する光の玉が12層のネオンリングを次々と粉砕する60FPS物理ASMR。 "
+            "#ASMR #癒し #物理シミュレーション #shorts"
+        ),
         "tags_en": ["asmr", "satisfying", "oddly satisfying", "physics", "neon rings", "shorts"],
         "tags_ja": ["ASMR", "癒し", "物理シミュレーション", "ネオン", "満足動画", "shorts"],
     },
@@ -67,8 +73,14 @@ ASMR_ROTATION: list[dict[str, Any]] = [
         "hook_ja": "8層のネオン結晶砂 · 満杯の瞬間",
         "title_en": "8 Layers of Neon Crystal Sand · Oddly Satisfying ASMR #shorts",
         "title_ja": "【ASMR】8色のネオン結晶砂が層を作る究極の癒し映像 #shorts",
-        "desc_en": "8 glowing layers of falling crystal sand building up to the laser crest finale. 60 FPS ASMR. #asmr #sand #satisfying #shorts",
-        "desc_ja": "8色のネオン結晶砂が美しく積み重なる60FPS癒しASMR。 #ASMR #砂アート #癒し #shorts",
+        "desc_en": (
+            "8 glowing layers of falling crystal sand building up to the laser crest finale. "
+            "60 FPS ASMR. #asmr #sand #satisfying #shorts"
+        ),
+        "desc_ja": (
+            "8色のネオン結晶砂が美しく積み重なる60FPS癒しASMR。 "
+            "#ASMR #砂アート #癒し #shorts"
+        ),
         "tags_en": ["asmr", "sand art", "satisfying", "oddly satisfying", "neon", "shorts"],
         "tags_ja": ["ASMR", "砂アート", "癒し", "満足動画", "ネオン", "shorts"],
     },
@@ -85,8 +97,14 @@ ASMR_ROTATION: list[dict[str, Any]] = [
         "hook_ja": "180枚のネオンドミノ · コア点火の瞬間",
         "title_en": "180 Neon Domino Spiral · Core Ignition ASMR #shorts",
         "title_ja": "【ASMR】180枚のネオンドミノ連鎖｜コア点火の瞬間 #shorts",
-        "desc_en": "180 glowing neon dominos spiraling inward to ignite the core reactor. 60 FPS ASMR. #asmr #domino #satisfying #shorts",
-        "desc_ja": "180枚のネオンドミノが渦を巻いて中心コアを点火する60FPS物理ASMR。 #ASMR #ドミノ #癒し #shorts",
+        "desc_en": (
+            "180 glowing neon dominos spiraling inward to ignite the core reactor. "
+            "60 FPS ASMR. #asmr #domino #satisfying #shorts"
+        ),
+        "desc_ja": (
+            "180枚のネオンドミノが渦を巻いて中心コアを点火する60FPS物理ASMR。 "
+            "#ASMR #ドミノ #癒し #shorts"
+        ),
         "tags_en": ["asmr", "domino", "satisfying", "neon", "physics", "shorts"],
         "tags_ja": ["ASMR", "ドミノ", "癒し", "ネオン", "満足動画", "shorts"],
     },
@@ -103,8 +121,14 @@ ASMR_ROTATION: list[dict[str, Any]] = [
         "hook_ja": "完璧な音階の鉄琴バウンス · フィナーレゴング",
         "title_en": "Perfect Pitch Neon Xylophone · Wait for the Finale Gong #shorts",
         "title_ja": "【ASMR】完璧な音階を奏でるネオン鉄琴｜フィナーレゴング #shorts",
-        "desc_en": "Glowing orbs cascade across tuned neon xylophone bars in perfect harmonic rhythm. #asmr #music #satisfying #shorts",
-        "desc_ja": "光の玉が完璧な音階でネオン鉄琴を跳ねる60FPS音楽ASMR。 #ASMR #音楽 #鉄琴 #癒し #shorts",
+        "desc_en": (
+            "Glowing orbs cascade across tuned neon xylophone bars in perfect harmonic rhythm. "
+            "#asmr #music #satisfying #shorts"
+        ),
+        "desc_ja": (
+            "光の玉が完璧な音階でネオン鉄琴を跳ねる60FPS音楽ASMR。 "
+            "#ASMR #音楽 #鉄琴 #癒し #shorts"
+        ),
         "tags_en": ["asmr", "xylophone", "music", "satisfying", "pentatonic", "shorts"],
         "tags_ja": ["ASMR", "音楽", "鉄琴", "癒し", "満足動画", "shorts"],
     },
@@ -121,8 +145,14 @@ ASMR_ROTATION: list[dict[str, Any]] = [
         "hook_ja": "光の玉ドロップ · 10xゴールなるか？",
         "title_en": "Neon Plinko Cascade · Will It Hit the 10x Jackpot Slot? #shorts",
         "title_ja": "【ASMR】光の玉ネオンプリンクロ｜10xゴールなるか？ #shorts",
-        "desc_en": "Cascading neon orbs bouncing through a luminous plinko maze toward the 10x multiplier slot. #asmr #plinko #satisfying #shorts",
-        "desc_ja": "光の玉がネオン迷路を跳ねて10xゴールを目指す60FPS物理ASMR。 #ASMR #プリンクロ #癒し #shorts",
+        "desc_en": (
+            "Cascading neon orbs bouncing through a luminous plinko maze toward the "
+            "10x multiplier slot. #asmr #plinko #satisfying #shorts"
+        ),
+        "desc_ja": (
+            "光の玉がネオン迷路を跳ねて10xゴールを目指す60FPS物理ASMR。 "
+            "#ASMR #プリンクロ #癒し #shorts"
+        ),
         "tags_en": ["asmr", "plinko", "satisfying", "physics", "neon", "shorts"],
         "tags_ja": ["ASMR", "プリンクロ", "物理シミュレーション", "癒し", "shorts"],
     },
@@ -139,8 +169,14 @@ ASMR_ROTATION: list[dict[str, Any]] = [
         "hook_ja": "1024個の玉が織りなす正規分布ベルカーブ",
         "title_en": "1024 Glowing Beads Form a Perfect Bell Curve · ASMR #shorts",
         "title_ja": "【ASMR】1024個の光玉が完璧なベルカーブを描く瞬間 #shorts",
-        "desc_en": "1024 luminous beads cascade through a precision Galton board to form a perfect bell curve. #asmr #math #satisfying #shorts",
-        "desc_ja": "1024個の光の玉がゴルトンボードを通って美しい正規分布を描くASMR。 #ASMR #数学 #癒し #shorts",
+        "desc_en": (
+            "1024 luminous beads cascade through a precision Galton board to form a "
+            "perfect bell curve. #asmr #math #satisfying #shorts"
+        ),
+        "desc_ja": (
+            "1024個の光の玉がゴルトンボードを通って美しい正規分布を描くASMR。 "
+            "#ASMR #数学 #癒し #shorts"
+        ),
         "tags_en": ["asmr", "galton board", "satisfying", "physics", "math", "shorts"],
         "tags_ja": ["ASMR", "ゴルトンボード", "数学", "癒し", "shorts"],
     },
@@ -157,8 +193,14 @@ ASMR_ROTATION: list[dict[str, Any]] = [
         "hook_ja": "1玉が1024個に倍増 · 回転リング脱出ASMR",
         "title_en": "1 Ball Escapes & Doubles to 1024 · Supernova ASMR #shorts",
         "title_ja": "【ASMR】回転リングを脱出して1024個に倍増する光の玉 #shorts",
-        "desc_en": "Every bounce through the spinning escape gate doubles the glowing orbs until 1024 trigger Supernova. #asmr #satisfying #shorts",
-        "desc_ja": "回転する脱出ゲートを通るたびに倍増し、1024個でスーパーノヴァを起こす60FPS物理ASMR。 #ASMR #癒し #shorts",
+        "desc_en": (
+            "Every bounce through the spinning escape gate doubles the glowing orbs "
+            "until 1024 trigger Supernova. #asmr #satisfying #shorts"
+        ),
+        "desc_ja": (
+            "回転する脱出ゲートを通るたびに倍増し、1024個でスーパーノヴァを起こす"
+            "60FPS物理ASMR。 #ASMR #癒し #shorts"
+        ),
         "tags_en": ["asmr", "satisfying", "1024 balls", "supernova", "physics", "shorts"],
         "tags_ja": ["ASMR", "癒し", "物理シミュレーション", "満足動画", "shorts"],
     },
@@ -175,8 +217,14 @@ ASMR_ROTATION: list[dict[str, Any]] = [
         "hook_ja": "ネオンマーブルサバイバルレース · 勝者は誰？",
         "title_en": "Neon Marble Elimination Race · Wait for the Final Winner #shorts",
         "title_ja": "【ASMR】ネオンマーブルサバイバルレース｜最後の勝者は？ #shorts",
-        "desc_en": "High-speed neon marble elimination race with crisp impact audio and Act 3 finale. #asmr #marblerace #satisfying #shorts",
-        "desc_ja": "白熱のネオンマーブルサバイバルレース！心地よい衝突音の60FPS ASMR。 #ASMR #マーブルレース #癒し #shorts",
+        "desc_en": (
+            "High-speed neon marble elimination race with crisp impact audio and Act 3 finale. "
+            "#asmr #marblerace #satisfying #shorts"
+        ),
+        "desc_ja": (
+            "白熱のネオンマーブルサバイバルレース！心地よい衝突音の60FPS ASMR。 "
+            "#ASMR #マーブルレース #癒し #shorts"
+        ),
         "tags_en": ["asmr", "marble race", "satisfying", "physics", "neon", "shorts"],
         "tags_ja": ["ASMR", "マーブルレース", "癒し", "満足動画", "shorts"],
     },
@@ -248,7 +296,9 @@ def load_state() -> dict[str, Any]:
         raise RuntimeError(f"Corrupt autopilot state JSON at {STATE_PATH}: {exc}") from exc
     if not isinstance(raw, dict):
         logger.error("Invalid autopilot state structure at %s (expected dict)", STATE_PATH)
-        raise RuntimeError(f"Invalid autopilot state structure at {STATE_PATH}: expected JSON object")
+        raise RuntimeError(
+            f"Invalid autopilot state structure at {STATE_PATH}: expected JSON object"
+        )
     base = _default_state()
     base.update(raw)
     return base
@@ -337,7 +387,9 @@ def _verify_media(mp4_path: Path) -> dict[str, Any]:
             except Exception:
                 pass
     if dur < 10.0 or mean_db <= -35.0:
-        raise RuntimeError(f"QA failed for {mp4_path.name}: dur={dur:.2f}s mean_volume={mean_db} dB")
+        raise RuntimeError(
+            f"QA failed for {mp4_path.name}: dur={dur:.2f}s mean_volume={mean_db} dB"
+        )
     return {
         "duration_s": round(dur, 2),
         "mean_volume_db": mean_db,
@@ -356,7 +408,7 @@ def _compute_sha256(path: Path) -> str:
 
 
 def _deterministic_seed(date_str: str, key: str, channel_slug: str) -> int:
-    digest = hashlib.sha256(f"{date_str}:{key}:{channel_slug}".encode("utf-8")).hexdigest()
+    digest = hashlib.sha256(f"{date_str}:{key}:{channel_slug}".encode()).hexdigest()
     return int(digest[:8], 16) % 2_147_483_647 or 1
 
 
@@ -371,9 +423,7 @@ def _select_next_rotation_item(state: dict[str, Any]) -> tuple[int, dict[str, An
     try:
         with SessionLocal() as db:
             rows = db.scalars(
-                select(ProductionProject.title)
-                .order_by(ProductionProject.id.desc())
-                .limit(12)
+                select(ProductionProject.title).order_by(ProductionProject.id.desc()).limit(12)
             ).all()
             recent_titles = {str(t or "").strip() for t in rows if t}
     except Exception as exc:
@@ -558,7 +608,11 @@ def run_asmr_batch(force: bool = False) -> dict[str, Any]:
                 if last_dt.tzinfo is None:
                     last_dt = last_dt.replace(tzinfo=UTC)
                 if (now_utc - last_dt) < timedelta(hours=11, minutes=30):
-                    return {"skipped": True, "reason": "within_12h_window", "last_asmr_run_at": last_raw}
+                    return {
+                        "skipped": True,
+                        "reason": "within_12h_window",
+                        "last_asmr_run_at": last_raw,
+                    }
             except ValueError:
                 pass
 
@@ -670,7 +724,11 @@ def maybe_run_startup_catchup() -> dict[str, Any]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="OrbitReel 12h Autopilot CLI")
-    parser.add_argument("--run-asmr", action="store_true", help="Run 1 ASMR batch (respects 12h window unless --force)")
+    parser.add_argument(
+        "--run-asmr",
+        action="store_true",
+        help="Run 1 ASMR batch (respects 12h window unless --force)",
+    )
     parser.add_argument("--force", action="store_true", help="Force run even within 12h window")
     parser.add_argument("--status", action="store_true", help="Print current autopilot status JSON")
     args = parser.parse_args()
