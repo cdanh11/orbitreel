@@ -308,8 +308,235 @@ def validate_five_beat_contract(
 
 
 # ---------------------------------------------------------------------------
-# Layer 3: Anti-Repetition
+# Layer 3: Anti-Repetition & Structural Video DNA
 # ---------------------------------------------------------------------------
+
+_STRUCTURAL_DNA_RULES: tuple[tuple[tuple[str, ...], dict[str, Any]], ...] = (
+    (
+        ("quicksort", "mergesort", "radixsort", "sorting"),
+        {
+            "concept_key": "sorting_algorithm_race",
+            "mode": "sorting_race",
+            "map_variant": "3way_bar_race",
+            "layout_structure": "3_lane_stacked_bar_race",
+            "mechanics": [
+                "quicksort_partition",
+                "mergesort_divide_conquer",
+                "radixsort_lsd_buckets",
+                "live_ops_counter",
+                "pitch_mapped_synth",
+            ],
+            "provider": "algorithm_race",
+            "topic_summary": "Synchronized 3-way sorting algorithm race with live op counters.",
+        },
+    ),
+    (
+        ("elastic collision", "digits of pi", "mass ratio", "円周率"),
+        {
+            "concept_key": "elastic_collision_pi",
+            "mode": "elastic_collision_pi",
+            "map_variant": "1d_wall_blocks",
+            "layout_structure": "1d_wall_collision_track",
+            "mechanics": ["elastic_1d_collision", "wall_rebound", "live_collision_counter"],
+            "provider": "pymunk_physics",
+            "topic_summary": "Frictionless 1D wall-block elastic collisions counting digits of Pi.",
+        },
+    ),
+    (
+        ("monty hall", "switching doors", "モンティ"),
+        {
+            "concept_key": "monty_hall_sim",
+            "mode": "monty_hall_sim",
+            "map_variant": "three_doors",
+            "layout_structure": "3_door_monte_carlo_chart",
+            "mechanics": ["door_reveal", "stay_vs_switch_counters", "convergence_curve"],
+            "provider": "local_simulation",
+            "topic_summary": "Monte Carlo Monty Hall door-switching probability simulation.",
+        },
+    ),
+    (
+        ("dijkstra", "bfs", "pathfinding", "迷路"),
+        {
+            "concept_key": "maze_pathfinding_race",
+            "mode": "maze_pathfinding_race",
+            "map_variant": "grid_maze",
+            "layout_structure": "3_panel_maze_solver",
+            "mechanics": ["astar_heuristic", "dijkstra_wave", "bfs_flood"],
+            "provider": "local_simulation",
+            "topic_summary": "Grid maze shortest-path race comparing A*, Dijkstra, and BFS.",
+        },
+    ),
+    (
+        ("double pendulum", "radian", "二重振り子"),
+        {
+            "concept_key": "double_pendulum_chaos",
+            "mode": "double_pendulum_chaos",
+            "map_variant": "dual_rk4",
+            "layout_structure": "dual_pendulum_phase_trail",
+            "mechanics": ["rk4_integration", "sensitivity_divergence", "glowing_trails"],
+            "provider": "local_simulation",
+            "topic_summary": "Chaotic double-pendulum divergence from tiny initial offset.",
+        },
+    ),
+    (
+        ("multiplies", "doubles", "1024", "2048", "multiplier", "ball escapes", "分裂", "増殖"),
+        {
+            "concept_key": "ball_multiply_gates",
+            "mode": "ball_multiply",
+            "map_variant": "multiplier_gates",
+            "layout_structure": "vertical_hopper_with_gates",
+            "mechanics": [
+                "gravity_drop",
+                "ball_multiplication",
+                "multiplier_gates",
+                "polygon_container",
+            ],
+            "provider": "physics_asmr",
+            "topic_summary": "Falling balls trigger multiplier gates inside a polygon hopper.",
+        },
+    ),
+    (
+        ("rotating", "neon rings", "リング", "脱出"),
+        {
+            "concept_key": "rotating_rings_escape",
+            "mode": "ring_escape",
+            "map_variant": "concentric_rings",
+            "layout_structure": "concentric_rotating_rings",
+            "mechanics": ["central_bounce", "rotating_ring_gaps", "ring_shatter_audio"],
+            "provider": "physics_asmr",
+            "topic_summary": "Bouncing ball escapes concentric rotating neon rings via gaps.",
+        },
+    ),
+    (
+        ("domino", "ドミノ"),
+        {
+            "concept_key": "domino_spiral_chain",
+            "mode": "domino_spiral",
+            "map_variant": "spiral_chain",
+            "layout_structure": "spiral_domino_arena",
+            "mechanics": ["chain_reaction", "spiral_path", "tempo_acceleration"],
+            "provider": "physics_asmr",
+            "topic_summary": "Spiral neon domino topple chain reaction with accelerating tempo.",
+        },
+    ),
+    (
+        ("xylophone", "perfect pitch", "木琴"),
+        {
+            "concept_key": "neon_xylophone_bounce",
+            "mode": "xylophone_bounce",
+            "map_variant": "stepped_bars",
+            "layout_structure": "vertical_xylophone_chute",
+            "mechanics": ["gravity_bounce", "harmonic_bars", "melody_progression"],
+            "provider": "physics_asmr",
+            "topic_summary": "Bouncing ball strikes stepped neon xylophone bars playing a melody.",
+        },
+    ),
+    (
+        ("marble", "elimination race", "マーブル"),
+        {
+            "concept_key": "marble_elimination_race",
+            "mode": "marble_race",
+            "map_variant": "obstacle_chute",
+            "layout_structure": "multi_lane_marble_track",
+            "mechanics": ["multi_racer_physics", "obstacle_pegs", "elimination_finish"],
+            "provider": "physics_asmr",
+            "topic_summary": "Multi-marble obstacle chute elimination race.",
+        },
+    ),
+    (
+        ("galton", "bell curve", "glowing beads", "正規分布", "ガルトン"),
+        {
+            "concept_key": "galton_bell_curve",
+            "mode": "galton_board",
+            "map_variant": "triangle_pegs",
+            "layout_structure": "vertical_peg_funnel",
+            "mechanics": ["bernoulli_peg_deflection", "histogram_bins", "normal_distribution"],
+            "provider": "physics_asmr",
+            "topic_summary": "Galton board peg lattice showing normal bell-curve convergence.",
+        },
+    ),
+    (
+        ("tungsten", "2,000", "10 materials", "タングステン"),
+        {
+            "concept_key": "tungsten_material_melt",
+            "mode": "material_melt",
+            "map_variant": "layered_blocks",
+            "layout_structure": "vertical_material_stack",
+            "mechanics": ["thermal_penetration", "layered_materials", "sizzle_foley"],
+            "provider": "physics_asmr",
+            "topic_summary": "Superheated sphere melting through stacked material layers.",
+        },
+    ),
+    (
+        ("prism", "white light", "プリズム"),
+        {
+            "concept_key": "prism_light_refraction",
+            "mode": "prism_optics",
+            "map_variant": "single_prism",
+            "layout_structure": "optical_beam_chamber",
+            "mechanics": ["ray_refraction", "spectrum_dispersion"],
+            "provider": "local_simulation",
+            "topic_summary": "White light beam refracting through a prism into spectrum bands.",
+        },
+    ),
+)
+
+
+def _slugify_concept(text: str) -> str:
+    tokens = re.findall(r"[a-z0-9]+", (text or "").lower())
+    filtered = [t for t in tokens if len(t) >= 2][:4]
+    return ("story_" + "_".join(filtered)) if filtered else "story_short_clip"
+
+
+def infer_structural_dna_from_title(
+    title: str,
+    *,
+    mode: str = "",
+    hook: str = "",
+) -> dict[str, Any]:
+    """Infer structured Video DNA (concept, layout, mechanics) from title/mode/hook."""
+    haystack = f"{title or ''} {mode or ''} {hook or ''}".lower()
+    for keywords, dna in _STRUCTURAL_DNA_RULES:
+        if any(kw in haystack for kw in keywords):
+            return {
+                "concept_key": dna["concept_key"],
+                "mode": dna["mode"],
+                "map_variant": dna["map_variant"],
+                "layout_structure": dna["layout_structure"],
+                "mechanics_json": list(dna["mechanics"]),
+                "provider": dna["provider"],
+                "topic_summary": dna["topic_summary"],
+                "composition_json": {
+                    "layout_structure": dna["layout_structure"],
+                    "map_variant": dna["map_variant"],
+                },
+            }
+
+    norm_mode = (mode or "").strip().lower()
+    concept = norm_mode or _slugify_concept(title)
+    return {
+        "concept_key": concept,
+        "mode": norm_mode or "ai_narrative_short",
+        "map_variant": "story_sequence",
+        "layout_structure": "cinematic_story_scenes",
+        "mechanics_json": ["narrative_arc", "cinematic_shots"],
+        "provider": "flow_3d" if "story_" in concept else "local_simulation",
+        "topic_summary": (title or "").strip()[:240],
+        "composition_json": {
+            "layout_structure": "cinematic_story_scenes",
+            "map_variant": "story_sequence",
+        },
+    }
+
+
+def _mechanics_jaccard(a: list[str] | set[str], b: list[str] | set[str]) -> tuple[float, list[str]]:
+    sa = {str(x).strip().lower() for x in a if str(x).strip()}
+    sb = {str(x).strip().lower() for x in b if str(x).strip()}
+    if not sa or not sb:
+        return 0.0, []
+    overlap = sorted(sa & sb)
+    score = len(overlap) / len(sa | sb)
+    return round(score, 4), overlap
 
 
 def check_similarity_against_recent(
@@ -319,8 +546,14 @@ def check_similarity_against_recent(
     hook: str,
     mode: str,
     limit: int = 30,
+    *,
+    concept_key: str = "",
+    map_variant: str = "",
+    layout_structure: str = "",
+    mechanics: list[str] | None = None,
+    structural_cooldown: int = 15,
 ) -> dict[str, Any]:
-    """Query CreativeFingerprint to block near-duplicate titles/hooks in the last 30 videos."""
+    """Query CreativeFingerprint to block textual AND structural/layout/mechanics repeats."""
     recent = session.scalars(
         select(CreativeFingerprint)
         .where(CreativeFingerprint.channel_id == channel_id)
@@ -330,13 +563,21 @@ def check_similarity_against_recent(
 
     max_title_sim = 0.0
     max_hook_sim = 0.0
+    max_mech_sim = 0.0
     matched_id: int | None = None
     matched_title: str | None = None
+    matched_concept_key: str | None = None
+    matched_layout_structure: str | None = None
+    overlapping_mechanics: list[str] = []
     blocked_reason = ""
 
     norm_mode = (mode or "").strip().lower()
+    norm_concept = (concept_key or "").strip().lower()
+    norm_variant = (map_variant or "").strip().lower()
+    norm_layout = (layout_structure or "").strip().lower()
+    cand_mechanics = [str(m).strip().lower() for m in (mechanics or []) if str(m).strip()]
 
-    for fp in recent:
+    for idx, fp in enumerate(recent):
         t_sim = _similarity_score(title, fp.title)
         h_sim = _similarity_score(hook, fp.hook)
         if t_sim > max_title_sim:
@@ -344,7 +585,19 @@ def check_similarity_against_recent(
         if h_sim > max_hook_sim:
             max_hook_sim = h_sim
 
-        same_mode = bool(norm_mode and (fp.mode or "").strip().lower() == norm_mode)
+        fp_mode = (fp.mode or "").strip().lower()
+        fp_concept = (fp.concept_key or "").strip().lower()
+        fp_variant = (fp.map_variant or "").strip().lower()
+        fp_layout = (fp.layout_structure or "").strip().lower()
+        fp_mechs = fp.mechanics_json if isinstance(fp.mechanics_json, list) else []
+
+        mech_sim, overlap = _mechanics_jaccard(cand_mechanics, fp_mechs)
+        if mech_sim > max_mech_sim:
+            max_mech_sim = mech_sim
+
+        same_mode = bool(norm_mode and fp_mode == norm_mode)
+        in_cooldown = idx < max(1, int(structural_cooldown))
+
         if t_sim >= 0.80 or h_sim >= 0.80 or (same_mode and t_sim >= 0.65):
             matched_id = fp.id
             matched_title = fp.title
@@ -354,14 +607,59 @@ def check_similarity_against_recent(
             )
             break
 
+        if in_cooldown and norm_concept and fp_concept and norm_concept == fp_concept:
+            matched_id = fp.id
+            matched_title = fp.title
+            matched_concept_key = fp_concept
+            blocked_reason = (
+                f"Structural duplicate: concept_key '{norm_concept}' already used in "
+                f"fingerprint #{fp.id} ('{fp.title}')"
+            )
+            break
+
+        if (
+            in_cooldown
+            and norm_layout
+            and norm_layout != "cinematic_story_scenes"
+            and fp_layout == norm_layout
+            and (same_mode or (norm_variant and fp_variant == norm_variant) or not norm_mode)
+        ):
+            matched_id = fp.id
+            matched_title = fp.title
+            matched_layout_structure = fp_layout
+            blocked_reason = (
+                f"Layout duplicate: layout_structure '{norm_layout}' already used in "
+                f"fingerprint #{fp.id} ('{fp.title}')"
+            )
+            break
+
+        if (
+            in_cooldown
+            and len(cand_mechanics) >= 2
+            and len(fp_mechs) >= 2
+            and mech_sim >= 0.70
+        ):
+            matched_id = fp.id
+            matched_title = fp.title
+            overlapping_mechanics = overlap
+            blocked_reason = (
+                f"Mechanics overlap ({mech_sim:.2f}) with fingerprint #{fp.id} "
+                f"('{fp.title}'): {', '.join(overlap)}"
+            )
+            break
+
     is_duplicate = matched_id is not None
     return {
         "is_duplicate": is_duplicate,
         "blocked": is_duplicate,
         "max_title_similarity": max_title_sim,
         "max_hook_similarity": max_hook_sim,
+        "max_mechanics_similarity": max_mech_sim,
         "matched_fingerprint_id": matched_id,
         "matched_title": matched_title,
+        "matched_concept_key": matched_concept_key,
+        "matched_layout_structure": matched_layout_structure,
+        "overlapping_mechanics": overlapping_mechanics,
         "reason": blocked_reason,
         "checked_count": len(recent),
     }
@@ -473,6 +771,19 @@ def create_grounded_idea(
             raise ValueError("; ".join(beat_errors))
 
     mode = str(spec.get("mode") or "")
+    concept_key = str(spec.get("concept_key") or "")
+    map_variant = str(spec.get("map_variant") or "")
+    layout_structure = str(spec.get("layout_structure") or "")
+    raw_mechs = spec.get("mechanics")
+    mechanics = [str(m) for m in raw_mechs] if isinstance(raw_mechs, list) else None
+
+    if not concept_key and not layout_structure and mechanics is None:
+        inferred = infer_structural_dna_from_title(title, mode=mode, hook=hook_question)
+        concept_key = str(inferred.get("concept_key") or "")
+        map_variant = str(inferred.get("map_variant") or "")
+        layout_structure = str(inferred.get("layout_structure") or "")
+        mechanics = list(inferred.get("mechanics_json") or [])
+
     sim_check = check_similarity_against_recent(
         session=session,
         channel_id=channel_id,
@@ -480,6 +791,10 @@ def create_grounded_idea(
         hook=hook_question,
         mode=mode,
         limit=30,
+        concept_key=concept_key,
+        map_variant=map_variant,
+        layout_structure=layout_structure,
+        mechanics=mechanics,
     )
     if sim_check["is_duplicate"]:
         raise ValueError(sim_check["reason"])
@@ -894,10 +1209,102 @@ def seed_initial_experiment_ideas(session: Session) -> dict[str, Any]:
     }
 
 
+def record_creative_fingerprint(
+    session: Session,
+    *,
+    channel_id: int,
+    title: str,
+    pillar: str = "general",
+    mode: str = "",
+    concept_key: str = "",
+    map_variant: str = "",
+    layout_structure: str = "",
+    topic_summary: str = "",
+    mechanics: list[str] | None = None,
+    composition: dict[str, Any] | None = None,
+    arena_shape: str = "",
+    palette: str = "",
+    scale: str = "",
+    seed: int | None = None,
+    hook: str = "",
+    provider: str = "",
+    project_id: int | None = None,
+    output_id: int | None = None,
+    content_sha256: str | None = None,
+) -> CreativeFingerprint:
+    """Persist a full Structural Video DNA record in CreativeFingerprint."""
+    inferred = infer_structural_dna_from_title(title, mode=mode, hook=hook)
+    fp = CreativeFingerprint(
+        channel_id=channel_id,
+        project_id=project_id,
+        output_id=output_id,
+        pillar=pillar or "general",
+        mode=(mode or inferred["mode"])[:60],
+        arena_shape=(arena_shape or "")[:60],
+        palette=(palette or "")[:60],
+        scale=(scale or "")[:60],
+        seed=seed,
+        title=title.strip()[:300],
+        hook=hook.strip(),
+        content_sha256=content_sha256,
+        concept_key=(concept_key or inferred["concept_key"])[:80],
+        map_variant=(map_variant or inferred["map_variant"])[:80],
+        layout_structure=(layout_structure or inferred["layout_structure"])[:100],
+        topic_summary=(topic_summary or inferred["topic_summary"]).strip(),
+        mechanics_json=list(mechanics if mechanics is not None else inferred["mechanics_json"]),
+        composition_json=dict(
+            composition if composition is not None else inferred["composition_json"]
+        ),
+        provider=(provider or inferred["provider"])[:60],
+    )
+    session.add(fp)
+    session.commit()
+    session.refresh(fp)
+    return fp
+
+
+def list_channel_creative_memory(
+    session: Session,
+    channel_id: int | None = None,
+    limit: int = 30,
+) -> list[dict[str, Any]]:
+    """Return structured Video DNA memory records (newest first)."""
+    stmt = select(CreativeFingerprint).order_by(CreativeFingerprint.id.desc())
+    if channel_id is not None:
+        stmt = stmt.where(CreativeFingerprint.channel_id == channel_id)
+    rows = session.scalars(stmt.limit(max(1, int(limit)))).all()
+    return [
+        {
+            "id": fp.id,
+            "channel_id": fp.channel_id,
+            "project_id": fp.project_id,
+            "output_id": fp.output_id,
+            "pillar": fp.pillar,
+            "concept_key": fp.concept_key,
+            "mode": fp.mode,
+            "map_variant": fp.map_variant,
+            "layout_structure": fp.layout_structure,
+            "topic_summary": fp.topic_summary,
+            "mechanics": fp.mechanics_json if isinstance(fp.mechanics_json, list) else [],
+            "composition": fp.composition_json if isinstance(fp.composition_json, dict) else {},
+            "provider": fp.provider,
+            "arena_shape": fp.arena_shape,
+            "palette": fp.palette,
+            "scale": fp.scale,
+            "seed": fp.seed,
+            "title": fp.title,
+            "hook": fp.hook,
+            "content_sha256": fp.content_sha256,
+            "created_at": fp.created_at.isoformat() if fp.created_at else None,
+        }
+        for fp in rows
+    ]
+
+
 def backfill_fingerprints_from_publish_records(session: Session) -> int:
-    """Idempotently populate CreativeFingerprint from existing PublishRecord rows."""
+    """Idempotently populate & enrich CreativeFingerprint DNA from PublishRecord rows."""
     records = session.scalars(select(PublishRecord).order_by(PublishRecord.id.asc())).all()
-    inserted = 0
+    changed = 0
     for pr in records:
         title = (pr.title or "").strip()
         sha = (pr.content_sha256 or "").strip() or None
@@ -923,9 +1330,6 @@ def backfill_fingerprints_from_publish_records(session: Session) -> int:
                 .limit(1)
             )
 
-        if existing is not None:
-            continue
-
         pillar = "general"
         mode = ""
         hook = ""
@@ -939,20 +1343,51 @@ def backfill_fingerprints_from_publish_records(session: Session) -> int:
                 if isinstance(sim_spec, dict):
                     mode = str(sim_spec.get("mode") or "")
 
+        dna = infer_structural_dna_from_title(title, mode=mode, hook=hook)
+
+        if existing is not None:
+            needs_enrich = (
+                not (existing.concept_key or "").strip()
+                or not (existing.layout_structure or "").strip()
+                or not (
+                    isinstance(existing.mechanics_json, list) and len(existing.mechanics_json) > 0
+                )
+            )
+            if needs_enrich:
+                existing.concept_key = existing.concept_key or dna["concept_key"]
+                existing.mode = existing.mode or dna["mode"]
+                existing.map_variant = existing.map_variant or dna["map_variant"]
+                existing.layout_structure = existing.layout_structure or dna["layout_structure"]
+                existing.topic_summary = existing.topic_summary or dna["topic_summary"]
+                if not existing.mechanics_json:
+                    existing.mechanics_json = dna["mechanics_json"]
+                if not existing.composition_json:
+                    existing.composition_json = dna["composition_json"]
+                existing.provider = existing.provider or dna["provider"]
+                changed += 1
+            continue
+
         session.add(
             CreativeFingerprint(
                 channel_id=pr.channel_id,
                 project_id=pr.project_id,
                 output_id=pr.output_id,
                 pillar=pillar,
-                mode=mode,
+                mode=(mode or dna["mode"])[:60],
                 title=title[:300],
                 hook=hook,
                 content_sha256=sha,
+                concept_key=dna["concept_key"][:80],
+                map_variant=dna["map_variant"][:80],
+                layout_structure=dna["layout_structure"][:100],
+                topic_summary=dna["topic_summary"],
+                mechanics_json=dna["mechanics_json"],
+                composition_json=dna["composition_json"],
+                provider=dna["provider"][:60],
             )
         )
-        inserted += 1
+        changed += 1
 
-    if inserted > 0:
+    if changed > 0:
         session.commit()
-    return inserted
+    return changed
