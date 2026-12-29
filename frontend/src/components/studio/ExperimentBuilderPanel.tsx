@@ -62,7 +62,7 @@ export function ExperimentBuilderPanel({
     setLoading(true)
     try {
       const rows = await getResearchIdeas()
-      setIdeas(rows)
+      setIdeas(Array.isArray(rows) ? rows : [])
     } catch {
       // Research endpoint may not be populated yet
     } finally {
