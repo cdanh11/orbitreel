@@ -19,6 +19,7 @@ from app.services.research_brain import (
     CHANNEL_PROMISE,
     create_grounded_idea,
     evaluate_brand_safety,
+    get_channel_collections_overview,
     validate_sources,
 )
 
@@ -71,6 +72,12 @@ class SystemAlertOut(BaseModel):
     resolved_at: datetime | None
     created_at: datetime
     updated_at: datetime
+
+
+@router.get("/research/collections")
+def get_research_collections() -> dict[str, Any]:
+    """Return the 4 curated content collections per channel and provider capabilities."""
+    return get_channel_collections_overview()
 
 
 @router.get("/research/ideas")
