@@ -68,7 +68,7 @@ def test_archive_metadata_mismatch_or_missing_preserves_local_mp4(
             return SimpleNamespace(returncode=0, stdout='[{"id": "folder_1"}]', stderr="")
         if cmd[1:3] == ["mutate", "upload"]:
             return SimpleNamespace(returncode=0, stdout='{"id": "drive_1"}', stderr="")
-        if cmd[1:3] == ["readonly", "meta"]:
+        if cmd[1:3] == ["readonly", "info"]:
             return SimpleNamespace(returncode=0, stdout=json.dumps(meta_payload), stderr="")
         raise AssertionError(f"Unexpected command: {cmd}")
 
@@ -99,7 +99,7 @@ def test_archive_metadata_verified_deletes_local_mp4(
             return SimpleNamespace(returncode=0, stdout='[{"id": "folder_1"}]', stderr="")
         if cmd[1:3] == ["mutate", "upload"]:
             return SimpleNamespace(returncode=0, stdout='{"id": "drive_ok"}', stderr="")
-        if cmd[1:3] == ["readonly", "meta"]:
+        if cmd[1:3] == ["readonly", "info"]:
             return SimpleNamespace(
                 returncode=0,
                 stdout=json.dumps(
