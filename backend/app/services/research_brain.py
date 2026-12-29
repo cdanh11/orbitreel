@@ -68,6 +68,71 @@ CHANNEL_CADENCE_LOCK: dict[str, dict[str, Any]] = {
     },
 }
 
+CHANNEL_COLLECTIONS: dict[str, dict[str, Any]] = {
+    "physics_asmr_lab": {
+        "title_en": "Physics ASMR Lab",
+        "title_ja": "物理ASMRラボ",
+        "pillar": "what_if_physics",
+        "recommended_provider": "pymunk_physics",
+        "fallback_provider": "local_simulation",
+        "weekly_target_per_channel": 4,
+        "format": "short",
+        "styles": ["elastic_bounce", "galton_pegs", "domino_chain", "pendulum_chaos"],
+    },
+    "math_probability_visuals": {
+        "title_en": "Visual Probability & Paradoxes",
+        "title_ja": "確率・パラドックス可視化",
+        "pillar": "probability_visual",
+        "recommended_provider": "explainer_video",
+        "fallback_provider": "manim",
+        "weekly_target_per_channel": 2,
+        "format": "short",
+        "styles": ["algorithm-manim-canvas", "3b1b-math-proof", "kurzgesagt-cosmos"],
+    },
+    "algorithm_data_races": {
+        "title_en": "Algorithm & Data Races",
+        "title_ja": "アルゴリズム・データ競争",
+        "pillar": "algorithm_race",
+        "recommended_provider": "explainer_video",
+        "fallback_provider": "remotion",
+        "weekly_target_per_channel": 1,
+        "format": "short",
+        "styles": [
+            "stat-chart-race",
+            "domino-chain-3d",
+            "crash-physics-3d",
+            "wealth-scale-skyscraper",
+        ],
+    },
+    "deep_explainer_longform": {
+        "title_en": "Escalating Experiments (5–8 min)",
+        "title_ja": "深掘り実験シリーズ (5〜8分)",
+        "pillar": "what_if_physics",
+        "recommended_provider": "explainer_video",
+        "fallback_provider": "local_simulation",
+        "weekly_target_per_channel": 1,
+        "format": "longform",
+        "styles": [
+            "3d-globe-network",
+            "astrum-space-odyssey",
+            "kurzgesagt-cosmos",
+            "lemmino-noir-dossier",
+        ],
+    },
+}
+
+
+def get_channel_collections_overview() -> dict[str, Any]:
+    """Return multi-collection programming matrix paired with live provider capabilities."""
+    from app.providers.video_gen import get_provider_capabilities
+
+    return {
+        "umbrella_promise": CHANNEL_PROMISE,
+        "cadence": CHANNEL_CADENCE_LOCK,
+        "collections": CHANNEL_COLLECTIONS,
+        "provider_capabilities": get_provider_capabilities(),
+    }
+
 _BLOCKED_CATEGORY_PATTERNS: dict[str, tuple[str, ...]] = {
     "political": (
         "election",
