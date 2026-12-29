@@ -4,41 +4,24 @@ import { CommandPalette } from './components/CommandPalette'
 import { FrameGlyph } from './components/FrameMark'
 import {
   IconCalendar,
-  IconCaption,
-  IconChart,
   IconEye,
   IconEyeOff,
   IconFilm,
-  IconFlame,
-  IconFolder,
-  IconLayers,
   IconMessage,
-  IconMusic,
   IconRadar,
   IconSearch,
   IconSliders,
   IconSparkles,
-  IconWrench,
 } from './components/Icons'
 import { useStealth } from './components/StealthContext'
 import { Badge, Kbd, type BadgeTone } from './components/ui'
 import { getAdminSummary, getMcnOverview, type AdminSummary, type McnFleetChannel } from './lib/api'
-import { AnimationFactoryPage } from './pages/AnimationFactoryPage'
-import { AnalyticsPage } from './pages/AnalyticsPage'
 import { AutomationPage } from './pages/AutomationPage'
-import { CaptionsPage } from './pages/CaptionsPage'
-import { ChannelsPage } from './pages/ChannelsPage'
-import { ClipsPage } from './pages/ClipsPage'
 import { CommentsPage } from './pages/CommentsPage'
-import { DashboardPage } from './pages/DashboardPage'
-import { FactoryPage } from './pages/FactoryPage'
-import { MusicPage } from './pages/MusicPage'
 import { OutputsPage } from './pages/OutputsPage'
-import { SchedulePage } from './pages/SchedulePage'
 import { SettingsPage } from './pages/SettingsPage'
 import { StudioPage } from './pages/StudioPage'
 import { TrackerPage } from './pages/TrackerPage'
-import { TrendsPage } from './pages/TrendsPage'
 
 interface NavItemConfig {
   to: string
@@ -65,33 +48,28 @@ interface FleetMiniItem {
 
 const GROUPS: NavGroupConfig[] = [
   {
-    label: 'Xưởng Hoạt Hình · Mục tiêu chính',
+    label: 'Cockpit · 10–15 phút/ngày',
     items: [
-      { to: '/', label: 'Xưởng Hoạt Hình', icon: <IconSparkles size={16} />, end: true, badgeKey: 'running_count', badgeTone: 'violet' },
-      { to: '/automation', label: 'Lịch tự động', icon: <IconCalendar size={16} />, badgeKey: 'active_rules_count', badgeTone: 'emerald' },
-      { to: '/outputs', label: 'Thành phẩm & Drive', icon: <IconFilm size={16} /> },
-      { to: '/tracker', label: 'Theo dõi Kênh & Views', icon: <IconRadar size={16} /> },
-      { to: '/analytics', label: 'Phân tích & YPP', icon: <IconChart size={16} /> },
-    ],
-  },
-  {
-    label: 'Kênh & Vận hành',
-    items: [
-      { to: '/fleet', label: 'Tổng quan Fleet', icon: <IconRadar size={16} />, badgeKey: 'pending_review_count', badgeTone: 'amber' },
+      { to: '/', label: 'Tổng quan & YPP 2027', icon: <IconRadar size={16} />, end: true },
+      {
+        to: '/studio',
+        label: 'Xưởng & Hàng chờ duyệt',
+        icon: <IconSparkles size={16} />,
+        badgeKey: 'pending_review_count',
+        badgeTone: 'amber',
+      },
+      {
+        to: '/automation',
+        label: 'Lịch & Worker Lease',
+        icon: <IconCalendar size={16} />,
+        badgeKey: 'active_rules_count',
+        badgeTone: 'emerald',
+      },
+      { to: '/outputs', label: 'Thành phẩm, Drive & Đĩa', icon: <IconFilm size={16} /> },
       { to: '/comments', label: 'Bình luận AI', icon: <IconMessage size={16} /> },
-      { to: '/settings', label: 'Cài đặt & OAuth', icon: <IconSliders size={16} /> },
+      { to: '/settings', label: 'Cài đặt, OAuth & API Key', icon: <IconSliders size={16} /> },
     ],
   },
-]
-
-const ARCHIVE_ITEMS: NavItemConfig[] = [
-  { to: '/studio', label: 'Studio Đa Engine - Phụ', icon: <IconSparkles size={15} /> },
-  { to: '/channels', label: 'Kênh (Phase 6)', icon: <IconLayers size={15} /> },
-  { to: '/trends', label: 'Trends cũ', icon: <IconFlame size={15} /> },
-  { to: '/clips', label: 'Clip kho', icon: <IconFolder size={15} /> },
-  { to: '/music', label: 'Nhạc nền', icon: <IconMusic size={15} /> },
-  { to: '/captions', label: 'Caption cũ', icon: <IconCaption size={15} /> },
-  { to: '/factory', label: 'Xưởng thủ công', icon: <IconWrench size={15} /> },
 ]
 
 function navClass(active: boolean) {
@@ -116,7 +94,6 @@ function marketTone(region: string): BadgeTone {
 
 export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false)
-  const [archiveNavOpen, setArchiveNavOpen] = useState(false)
   const [summary, setSummary] = useState<AdminSummary | null>(null)
   const [fleet, setFleet] = useState<FleetMiniItem[]>([])
   const [apiLive, setApiLive] = useState(true)
@@ -184,7 +161,7 @@ export default function App() {
           <div className="min-w-0">
             <div className="truncate text-[15px] leading-tight font-medium tracking-tight text-ink">OrbitReel</div>
             <div className="truncate font-mono text-[9px] tracking-[0.12em] text-ink-mute uppercase">
-              US · JP ASMR ENGINE v5
+              ADMIN COCKPIT · YPP 2027
             </div>
           </div>
         </div>
@@ -247,7 +224,7 @@ export default function App() {
                 {fleet.map((ch, idx) => (
                   <NavLink
                     key={ch.id}
-                    to="/analytics"
+                    to="/tracker"
                     className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs transition-colors hover:bg-panel"
                   >
                     <div className="flex min-w-0 items-center gap-1.5">
@@ -271,33 +248,10 @@ export default function App() {
               </div>
             </div>
           ) : null}
-
-          <div className="mt-4 border-t border-edge/60 pt-2">
-            <button
-              type="button"
-              onClick={() => setArchiveNavOpen((v) => !v)}
-              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[11px] text-ink-mute transition-colors hover:bg-panel hover:text-ink-dim"
-            >
-              <span>Công cụ phụ · ASMR / Veo / Cũ</span>
-              <span className="font-mono">{archiveNavOpen ? '−' : '+'}</span>
-            </button>
-            {archiveNavOpen ? (
-              <div className="mt-1 space-y-0.5">
-                {ARCHIVE_ITEMS.map((item) => (
-                  <NavLink key={item.to} to={item.to} className={({ isActive }) => navClass(isActive)}>
-                    <span className="flex min-w-0 items-center gap-2">
-                      <span className="text-ink-mute">{item.icon}</span>
-                      <span className="truncate">{item.label}</span>
-                    </span>
-                  </NavLink>
-                ))}
-              </div>
-            ) : null}
-          </div>
         </nav>
 
         <div className="flex h-11 items-center justify-between border-t border-edge px-3.5 font-mono text-[10px] text-ink-mute">
-          <span>v5.0 · 2-Channel ASMR</span>
+          <span>6-Page Cockpit</span>
           <span className="flex items-center gap-1.5 text-ink-dim">
             <span className={`size-1.5 rounded-full ${apiLive ? 'bg-pos' : 'bg-neg'}`} />
             <span>API Live :8000</span>
@@ -307,21 +261,12 @@ export default function App() {
 
       <main className="flex-1 overflow-y-auto bg-surface">
         <Routes>
-          <Route path="/" element={<AnimationFactoryPage />} />
-          <Route path="/fleet" element={<DashboardPage />} />
-          <Route path="/studio" element={<StudioPage />} />
-          <Route path="/comments" element={<CommentsPage />} />
-          <Route path="/analytics" element={<AnalyticsPage />} />
+          <Route path="/" element={<TrackerPage />} />
           <Route path="/tracker" element={<TrackerPage />} />
-          <Route path="/outputs" element={<OutputsPage />} />
+          <Route path="/studio" element={<StudioPage />} />
           <Route path="/automation" element={<AutomationPage />} />
-          <Route path="/trends" element={<TrendsPage />} />
-          <Route path="/channels" element={<ChannelsPage />} />
-          <Route path="/clips" element={<ClipsPage />} />
-          <Route path="/music" element={<MusicPage />} />
-          <Route path="/captions" element={<CaptionsPage />} />
-          <Route path="/factory" element={<FactoryPage />} />
-          <Route path="/schedule" element={<SchedulePage />} />
+          <Route path="/outputs" element={<OutputsPage />} />
+          <Route path="/comments" element={<CommentsPage />} />
           <Route path="/settings" element={<SettingsPage />} />
         </Routes>
       </main>
