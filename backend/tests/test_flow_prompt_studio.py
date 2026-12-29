@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from app.api.routes import flow_studio as flow_studio_routes
 from app.core.config import get_settings
 from app.services import flow_prompt_studio, flow_topic_brain
+from app.services.flow_topic_evaluator import EvaluatedTopicCandidate
 
 
 def _build_test_client() -> TestClient:
@@ -25,12 +26,60 @@ def isolated_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     config_file = tmp_path / "flow_studio_config.json"
     monkeypatch.setattr(flow_prompt_studio, "_default_store_path", lambda: store_file)
     monkeypatch.setattr(flow_prompt_studio, "_default_config_path", lambda: config_file)
-    monkeypatch.setattr(
-        flow_topic_brain,
-        "_collect_used_titles",
-        lambda extra=None: list(extra or []),
-    )
     return store_file
+
+
+def _mock_research_report(
+    market_region: str = "US",
+    title: str = "Live Researched Cryo Vortex",
+) -> flow_topic_brain.FlowTopicResearchReport:
+    cand = EvaluatedTopicCandidate(
+        topic_id="eval_test_1",
+        market_region=market_region,  # type: ignore[arg-type]
+        archetype="what_if_physics",
+        archetype_label='Vật lý "Nếu như..." (What-If)',
+        title=title,
+        hook_question="What happens in the first 2 seconds?",
+        logline="A crisp 3D physics test inside a sealed glass chamber.",
+        character_name="Dr. Maya Vance",
+        character_role="Physicist",
+        character_visual="28yo woman, chestnut bun, white lab coat, 3D CGI",
+        location_1_name="Glass Cryo Lab",
+        location_1_lighting="Cyan key light",
+        location_2_name="Control Deck",
+        location_2_lighting="Warm amber glow",
+        sequel_hook="Part 2 with double mass",
+        evidence_refs=["YouTube Outlier 42x"],
+        verdict="STRONG_GO",
+        overall_score=89,
+        hook_2s_score=91,
+        retention_replay_score=88,
+        veo_feasibility_score=87,
+        series_potential_score=88,
+        audience_fit_score=90,
+        brand_safety_score=100,
+        strengths=["Hook 2s mạnh"],
+        weaknesses=[],
+        veo_risks=[],
+        improvement_tip="Giữ camera ổn định.",
+        evidence_alignment="Khớp outlier YouTube",
+        verdict_rationale="Đạt chuẩn STRONG_GO.",
+        evaluator_unit="Independent AI Critic Judge (test)",
+        evaluated_at="2026-12-30T00:00:00Z",
+        why_it_works="Đạt chuẩn STRONG_GO.",
+    )
+    return flow_topic_brain.FlowTopicResearchReport(
+        status="ok",
+        status_message="OK",
+        market_region=market_region,  # type: ignore[arg-type]
+        researched_at="2026-12-30T00:00:00Z",
+        evaluator_unit="Independent AI Critic Judge (test)",
+        source_status={"youtube_outlier": "OK (1 video)"},
+        raw_signals=[],
+        approved_candidates=[cand],
+        rejected_candidates=[],
+        archetypes=flow_topic_brain.list_flow_archetypes(),
+    )
 
 
 def test_default_seeding_creates_us_and_jp_packs(isolated_store: Path) -> None:
@@ -147,41 +196,37 @@ def test_mutating_endpoints_require_api_key(
     assert unauth_del.status_code == 401
 
 
-def test_topic_discovery_returns_diverse_scored_candidates(isolated_store: Path) -> None:
-    us_topics = flow_topic_brain.discover_flow_topics(
-        market_region="US",
-        limit=8,
-        use_ai=False,
+def test_generate_series_from_discovered_topic(
+    isolated_store: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        flow_topic_brain,
+        "research_and_evaluate_flow_topics",
+        lambda market_region="US", **_kw: _mock_research_report(
+            market_region=market_region,
+            title="Live JP Optical Refraction Test",
+        ),
     )
-    assert len(us_topics) >= 6
-    archetypes = {t.archetype for t in us_topics}
-    assert len(archetypes) >= 4
-    for topic in us_topics:
-        assert 80 <= topic.brand_safety_score <= 100
-        assert 0 <= topic.overall_score <= 100
-        assert topic.why_it_works
-        assert topic.sequel_hook
-
-    first_title = us_topics[0].title
-    filtered = flow_topic_brain.discover_flow_topics(
-        market_region="US",
-        limit=8,
-        use_ai=False,
-        used_titles=[first_title],
+    # Also patch the reference imported in routes module
+    monkeypatch.setattr(
+        flow_studio_routes,
+        "research_and_evaluate_flow_topics",
+        lambda market_region="US", **_kw: _mock_research_report(
+            market_region=market_region,
+            title="Live JP Optical Refraction Test",
+        ),
     )
-    assert all(t.title != first_title for t in filtered)
-
-
-def test_generate_series_from_discovered_topic(isolated_store: Path) -> None:
     client = _build_test_client()
     disc_res = client.post(
         "/api/flow-studio/topics/discover",
-        json={"market_region": "JP", "format_mode": "short_3d", "limit": 4, "use_ai": False},
+        json={"market_region": "JP", "format_mode": "short_3d", "limit": 4},
     )
     assert disc_res.status_code == 200
     body = disc_res.json()
+    assert body["status"] == "ok"
     assert len(body["archetypes"]) == 6
-    candidate = body["candidates"][0]
+    candidate = body["approved_candidates"][0]
 
     gen_res = client.post(
         "/api/flow-studio/series/generate",
@@ -195,13 +240,25 @@ def test_generate_series_from_discovered_topic(isolated_store: Path) -> None:
     assert gen_res.status_code == 201
     pack = gen_res.json()
     assert pack["title"] == candidate["title"]
-    assert pack["archetype"] == candidate["archetype"]
+    assert pack["verdict"] == "STRONG_GO"
+    assert pack["evaluator_unit"] == "Independent AI Critic Judge (test)"
     assert pack["credit_estimate"] == 50
     assert len(pack["location_anchors"]) == 2
     assert pack["character_anchor"]["immutable_descriptor"]
 
 
-def test_daily_50cr_autoprep_idempotency_and_rotation(isolated_store: Path) -> None:
+def test_daily_50cr_autoprep_idempotency_and_rotation(
+    isolated_store: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        flow_prompt_studio,
+        "research_and_evaluate_flow_topics",
+        lambda market_region="US", **_kw: _mock_research_report(
+            market_region=market_region,
+            title=f"Daily {market_region} Live Physics Experiment",
+        ),
+    )
     client = _build_test_client()
     first = client.post("/api/flow-studio/autoprep/run-today", json={"force": False})
     assert first.status_code == 200
@@ -220,6 +277,35 @@ def test_daily_50cr_autoprep_idempotency_and_rotation(isolated_store: Path) -> N
     assert forced.status_code == 200
     assert forced.json()["created"] is True
     assert forced.json()["pack"]["market_region"] != first_region
+
+
+def test_daily_50cr_autoprep_reports_unavailable_without_ai(
+    isolated_store: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        flow_prompt_studio,
+        "research_and_evaluate_flow_topics",
+        lambda market_region="US", **_kw: flow_topic_brain.FlowTopicResearchReport(
+            status="unavailable",
+            status_message="Thiếu GEMINI_API_KEY",
+            market_region=market_region,  # type: ignore[arg-type]
+            researched_at="2026-12-30T00:00:00Z",
+            evaluator_unit="Chưa khả dụng",
+            source_status={},
+            raw_signals=[],
+            approved_candidates=[],
+            rejected_candidates=[],
+            archetypes=flow_topic_brain.list_flow_archetypes(),
+        ),
+    )
+    client = _build_test_client()
+    res = client.post("/api/flow-studio/autoprep/run-today", json={"force": False})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["created"] is False
+    assert body["reason"] == "research_unavailable"
+    assert body["pack"] is None
 
 
 def test_autoprep_config_patch_and_auth(
@@ -251,7 +337,15 @@ def test_autoprep_config_patch_and_auth(
     assert cfg["daily_autoprep_enabled"] is False
 
 
-def test_budget_tracks_daily_50cr_and_monthly_longform_separately(isolated_store: Path) -> None:
+def test_budget_tracks_daily_50cr_and_monthly_longform_separately(
+    isolated_store: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        flow_prompt_studio,
+        "research_and_evaluate_flow_topics",
+        lambda market_region="US", **_kw: _mock_research_report(market_region=market_region),
+    )
     client = _build_test_client()
     client.post("/api/flow-studio/autoprep/run-today", json={"force": False})
     client.post(
