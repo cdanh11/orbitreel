@@ -1,7 +1,6 @@
 """API jobs: tạo và quản lý job render."""
 
 import logging
-import shutil
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -156,7 +155,12 @@ class QuickStartResult(BaseModel):
     skipped: list[dict[str, str]]
 
 
-@router.post("/quick-start", response_model=QuickStartResult, status_code=201, dependencies=[Depends(require_api_key)])
+@router.post(
+    "/quick-start",
+    response_model=QuickStartResult,
+    status_code=201,
+    dependencies=[Depends(require_api_key)],
+)
 def quick_start(
     payload: QuickStartRequest, session: Session = Depends(get_session)
 ) -> QuickStartResult:
@@ -309,7 +313,9 @@ def update_job(job_id: int, payload: JobUpdate, session: Session = Depends(get_s
     return JobOut.model_validate(job)
 
 
-@router.post("/{job_id}/upload-video", response_model=JobOut, dependencies=[Depends(require_api_key)])
+@router.post(
+    "/{job_id}/upload-video", response_model=JobOut, dependencies=[Depends(require_api_key)]
+)
 async def upload_video(
     job_id: int, file: Annotated[UploadFile, File()], session: Session = Depends(get_session)
 ) -> JobOut:
@@ -351,7 +357,9 @@ async def upload_video(
     return JobOut.model_validate(job)
 
 
-@router.post("/{job_id}/pick-output", response_model=OutputOut, dependencies=[Depends(require_api_key)])
+@router.post(
+    "/{job_id}/pick-output", response_model=OutputOut, dependencies=[Depends(require_api_key)]
+)
 def pick_output(
     job_id: int, payload: PickOutputRequest, session: Session = Depends(get_session)
 ) -> OutputOut:
