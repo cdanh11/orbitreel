@@ -358,14 +358,13 @@ def test_ai_story_api_flow_status_automation_and_studio_worker(
         session_factory=sessionmaker(bind=engine, autoflush=False, expire_on_commit=False),
     )
     assert processed is not None
-    assert processed.status == ProjectStatus.APPROVED.value
+    assert processed.status == ProjectStatus.AWAITING_REVIEW.value
     assert processed.qa_report["score"] == 100
     assert processed.qa_report["editorial_safety_score"] == 100
     assert processed.audience_analysis["avg_vision_score"] >= 80
     assert len(processed.scenes) >= 4
     pub = session.query(PublishRecord).filter(PublishRecord.project_id == proj.id).first()
-    assert pub is not None
-    assert pub.status == "scheduled"
+    assert pub is None
 
 
 def test_fantasy_blueprint_and_clean_caption_overlay_no_act_badges(monkeypatch):
