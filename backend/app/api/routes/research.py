@@ -20,6 +20,7 @@ from app.services.research_brain import (
     create_grounded_idea,
     evaluate_brand_safety,
     get_channel_collections_overview,
+    list_channel_creative_memory,
     validate_sources,
 )
 
@@ -78,6 +79,20 @@ class SystemAlertOut(BaseModel):
 def get_research_collections() -> dict[str, Any]:
     """Return the 4 curated content collections per channel and provider capabilities."""
     return get_channel_collections_overview()
+
+
+@router.get("/research/memory")
+def get_research_memory(
+    channel_id: int | None = Query(None),
+    limit: int = Query(30, ge=1, le=200),
+    session: Session = Depends(get_session),
+) -> dict[str, Any]:
+    """Return stored Structural Video DNA memory records (newest first)."""
+    items = list_channel_creative_memory(session, channel_id=channel_id, limit=limit)
+    return {
+        "items": items,
+        "total": len(items),
+    }
 
 
 @router.get("/research/ideas")
