@@ -16,11 +16,14 @@ import {
   getAutopilot12hStatus,
   getDistributionQueue,
   getYoutubeLiveTracker,
+  reconcileYouTube,
+  resolveSystemAlert,
   toggleAutopilot12h,
   toggleCommerceAutoInject,
   triggerAutopilot12hNow,
   type Autopilot12hStatus,
   type DistributionQueueResponse,
+  type SystemAlertItem,
   type YoutubeLiveTrackerResponse,
 } from '../lib/api'
 import { formatDateTime } from '../lib/format'
@@ -53,6 +56,8 @@ export function TrackerPage() {
   const [distribution, setDistribution] = useState<DistributionQueueResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
+  const [reconciling, setReconciling] = useState(false)
+  const [resolvingAlertId, setResolvingAlertId] = useState<number | null>(null)
   const [togglingAp, setTogglingAp] = useState(false)
   const [runningAp, setRunningAp] = useState(false)
   const [togglingCommerce, setTogglingCommerce] = useState(false)
@@ -85,6 +90,38 @@ export function TrackerPage() {
     },
     [toast],
   )
+
+  const handleReconcile = async () => {
+    setReconciling(true)
+    try {
+      const res = await reconcileYouTube()
+      toast.success(
+        `Đối soát YouTube (Read-Only): ${res.total_fetched ?? 0} video · +${res.created ?? 0} mới · ${res.updated ?? 0} cập nhật`,
+      )
+      await loadTracker(false)
+    } catch (exc) {
+      toast.error(exc instanceof Error ? exc.message : String(exc))
+    } finally {
+      setReconciling(false)
+    }
+  }
+
+  const handleResolveAlert = async (alertId: number) => {
+    setResolvingAlertId(alertId)
+    try {
+      await resolveSystemAlert(alertId)
+      setData((prev) =>
+        prev
+          ? { ...prev, active_alerts: (prev.active_alerts ?? []).filter((a) => a.id !== alertId) }
+          : prev,
+      )
+      toast.success('Đã đánh dấu xử lý cảnh báo')
+    } catch (exc) {
+      toast.error(exc instanceof Error ? exc.message : String(exc))
+    } finally {
+      setResolvingAlertId(null)
+    }
+  }
 
   const handleToggleAutopilot = async () => {
     if (!autopilot) return
@@ -170,25 +207,59 @@ export function TrackerPage() {
 
   const summary = data?.summary
   const pipeline = data?.pipeline_progress
+  const activeAlerts: SystemAlertItem[] = data?.active_alerts ?? []
+  const jobSummary = data?.job_summary
+  const ypp = data?.ypp_2027 ?? {
+    fan_funding_subs_target: 500,
+    full_subs_target: 1000,
+    watch_hours_target: 8000,
+    shorts_views_90d_target: 20_000_000,
+    current_subs: summary?.total_subscribers ?? 0,
+    current_watch_hours: 0,
+    current_shorts_views_90d: summary?.total_views ?? 0,
+    decision_gate_6w: {
+      shorts_retention_target: 70,
+      long_retention_target: 35,
+      subs_per_1k_views_target: 5,
+    },
+  }
+  const currentSubs = ypp.current_subs ?? summary?.total_subscribers ?? 0
+  const currentWatchHours = ypp.current_watch_hours ?? 0
+  const currentShortsViews = ypp.current_shorts_views_90d ?? summary?.total_views ?? 0
+  const fanFundingPct = ypp.fan_funding_pct ?? Math.min(100, (currentSubs / (ypp.fan_funding_subs_target || 500)) * 100)
+  const fullSubsPct = ypp.full_subs_pct ?? Math.min(100, (currentSubs / (ypp.full_subs_target || 1000)) * 100)
+  const watchHoursPct = ypp.watch_hours_pct ?? Math.min(100, (currentWatchHours / (ypp.watch_hours_target || 8000)) * 100)
+  const shortsViewsPct = ypp.shorts_views_pct ?? Math.min(100, (currentShortsViews / (ypp.shorts_views_90d_target || 20_000_000)) * 100)
 
   return (
     <PageShell
-      title="Theo dõi Kênh & Hiệu suất"
+      title="Tổng quan & YPP 2027"
       subtitle={
         data?.synced_at
           ? `Số liệu thực từ YouTube Data API · Đồng bộ lúc ${formatDateTime(data.synced_at)}`
-          : 'Theo dõi tiến độ sản xuất, lượt xem, lượt tim (likes) và chủ đề thắng cuộc'
+          : 'Theo dõi tiến độ YPP 2027, cảnh báo hệ thống, retention v2 và hàng đợi DB'
       }
       actions={
-        <Button
-          variant="primary"
-          size="sm"
-          onClick={() => void loadTracker(true)}
-          disabled={refreshing}
-        >
-          <IconRefresh size={14} className={refreshing ? 'animate-spin' : ''} />
-          <span>{refreshing ? 'Đang đồng bộ...' : 'Làm mới từ YouTube'}</span>
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => void handleReconcile()}
+            disabled={reconciling}
+          >
+            <IconRadar size={14} className={reconciling ? 'animate-spin' : ''} />
+            <span>{reconciling ? 'Đang đối soát...' : 'Đối soát YouTube (Read-Only)'}</span>
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={() => void loadTracker(true)}
+            disabled={refreshing}
+          >
+            <IconRefresh size={14} className={refreshing ? 'animate-spin' : ''} />
+            <span>{refreshing ? 'Đang đồng bộ...' : 'Làm mới từ YouTube'}</span>
+          </Button>
+        </div>
       }
     >
       {loading ? (
@@ -199,6 +270,45 @@ export function TrackerPage() {
         </div>
       ) : (
         <div className="space-y-6">
+          {/* Active System Alerts Banner */}
+          {activeAlerts.length > 0 ? (
+            <div className="space-y-2 rounded-xl border border-neg/50 bg-neg/10 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold tracking-wide text-neg uppercase">
+                  Cảnh báo hệ thống ({activeAlerts.length})
+                </span>
+              </div>
+              <div className="space-y-2">
+                {activeAlerts.map((alert) => (
+                  <div
+                    key={alert.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-neg/30 bg-panel/80 px-3 py-2 text-xs"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <Badge tone={alert.severity === 'critical' || alert.severity === 'error' ? 'red' : 'amber'}>
+                          {alert.severity}
+                        </Badge>
+                        <Badge tone="neutral">{alert.category}</Badge>
+                        <span className="font-medium text-ink">{alert.title}</span>
+                      </div>
+                      {alert.detail ? (
+                        <p className="mt-0.5 text-[11px] text-ink-dim">{alert.detail}</p>
+                      ) : null}
+                    </div>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={resolvingAlertId === alert.id}
+                      onClick={() => void handleResolveAlert(alert.id)}
+                    >
+                      {resolvingAlertId === alert.id ? 'Đang xử lý…' : 'Resolve'}
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
           {/* KPI Strip */}
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
             <Card className="p-3.5">
@@ -247,19 +357,106 @@ export function TrackerPage() {
             </Card>
           </div>
 
-          {/* Pipeline Progress & Autopilot 12h Strip */}
+          {/* Pipeline Progress & Real DB Job/Review-Queue Counts */}
           <Card className="p-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 <IconRadar size={16} className="text-accent" />
-                <h2 className="text-sm font-semibold text-ink">Tiến độ dây chuyền sản xuất (Local)</h2>
+                <h2 className="text-sm font-semibold text-ink">Tiến độ dây chuyền &amp; Hàng chờ DB</h2>
               </div>
               <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
-                <Badge tone="emerald">Hoàn thành: {pipeline?.done ?? 0}</Badge>
-                <Badge tone="violet">Đang chạy: {pipeline?.running ?? 0}</Badge>
-                <Badge tone="amber">Đang chờ: {pipeline?.queued ?? 0}</Badge>
-                <Badge tone="red">Lỗi: {pipeline?.failed ?? 0}</Badge>
+                <Badge tone="amber">Chờ duyệt: {jobSummary?.awaiting_review ?? 0}</Badge>
+                <Badge tone="emerald">Hoàn thành: {jobSummary?.done ?? pipeline?.done ?? 0}</Badge>
+                <Badge tone="violet">Đang chạy: {jobSummary?.running ?? pipeline?.running ?? 0}</Badge>
+                <Badge tone="neutral">Đang chờ: {jobSummary?.queued ?? pipeline?.queued ?? 0}</Badge>
+                <Badge tone="red">Lỗi: {jobSummary?.failed ?? pipeline?.failed ?? 0}</Badge>
                 <Badge tone="neutral">Tổng thành phẩm: {pipeline?.total_outputs ?? 0}</Badge>
+              </div>
+            </div>
+          </Card>
+
+          {/* YPP 2027 Progress & 6-Week Decision-Gate KPIs */}
+          <Card className="p-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <IconChart size={16} className="text-emerald-400" />
+                <h2 className="text-sm font-semibold text-ink">
+                  Lộ trình YPP 2027 &amp; Decision-Gate 6 tuần
+                </h2>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
+                <Badge tone="violet">
+                  Shorts Retention &gt; {ypp.decision_gate_6w?.shorts_retention_target ?? 70}%
+                  {ypp.decision_gate_6w?.current_shorts_retention !== undefined
+                    ? ` (Hiện tại: ${ypp.decision_gate_6w.current_shorts_retention.toFixed(1)}%)`
+                    : ''}
+                </Badge>
+                <Badge tone="amber">
+                  Long Retention &gt; {ypp.decision_gate_6w?.long_retention_target ?? 35}%
+                  {ypp.decision_gate_6w?.current_long_retention !== undefined
+                    ? ` (Hiện tại: ${ypp.decision_gate_6w.current_long_retention.toFixed(1)}%)`
+                    : ''}
+                </Badge>
+                <Badge tone="emerald">
+                  &gt; {ypp.decision_gate_6w?.subs_per_1k_views_target ?? 5} sub / 1k views
+                  {ypp.decision_gate_6w?.current_subs_per_1k_views !== undefined
+                    ? ` (Hiện tại: ${ypp.decision_gate_6w.current_subs_per_1k_views.toFixed(1)})`
+                    : ''}
+                </Badge>
+              </div>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="rounded-lg border border-edge bg-deep/50 p-3 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-ink-dim">Fan Funding (500 sub)</span>
+                  <span className="font-mono text-emerald-300 tabular-nums">{fanFundingPct.toFixed(1)}%</span>
+                </div>
+                <div className="mt-1 font-mono text-sm font-semibold text-ink tabular-nums">
+                  {fmtNum(currentSubs)} / {fmtNum(ypp.fan_funding_subs_target)}
+                </div>
+                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-panel">
+                  <div className="h-full rounded-full bg-emerald-400" style={{ width: `${Math.min(100, fanFundingPct)}%` }} />
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-edge bg-deep/50 p-3 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-ink-dim">Full YPP (1,000 sub)</span>
+                  <span className="font-mono text-violet-300 tabular-nums">{fullSubsPct.toFixed(1)}%</span>
+                </div>
+                <div className="mt-1 font-mono text-sm font-semibold text-ink tabular-nums">
+                  {fmtNum(currentSubs)} / {fmtNum(ypp.full_subs_target)}
+                </div>
+                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-panel">
+                  <div className="h-full rounded-full bg-violet-400" style={{ width: `${Math.min(100, fullSubsPct)}%` }} />
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-edge bg-deep/50 p-3 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-ink-dim">Watch Hours (8,000h)</span>
+                  <span className="font-mono text-amber-300 tabular-nums">{watchHoursPct.toFixed(1)}%</span>
+                </div>
+                <div className="mt-1 font-mono text-sm font-semibold text-ink tabular-nums">
+                  {fmtNum(Math.round(currentWatchHours))} / {fmtNum(ypp.watch_hours_target)}h
+                </div>
+                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-panel">
+                  <div className="h-full rounded-full bg-amber-400" style={{ width: `${Math.min(100, watchHoursPct)}%` }} />
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-edge bg-deep/50 p-3 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-ink-dim">Shorts 90d (20M views)</span>
+                  <span className="font-mono text-accent tabular-nums">{shortsViewsPct.toFixed(2)}%</span>
+                </div>
+                <div className="mt-1 font-mono text-sm font-semibold text-ink tabular-nums">
+                  {fmtNum(currentShortsViews)} / {fmtNum(ypp.shorts_views_90d_target)}
+                </div>
+                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-panel">
+                  <div className="h-full rounded-full bg-accent" style={{ width: `${Math.min(100, shortsViewsPct)}%` }} />
+                </div>
               </div>
             </div>
           </Card>
@@ -709,6 +906,22 @@ export function TrackerPage() {
                     </span>
                   </div>
                   <div className="mt-1 truncate font-medium text-ink">{ch.top_video_title}</div>
+                </div>
+
+                {/* Analytics v2 Retention (Average View Duration & Percentage) */}
+                <div className="mt-3 grid grid-cols-2 gap-2 rounded-lg border border-edge/70 bg-deep/40 px-3 py-2 text-xs">
+                  <div>
+                    <div className="text-[11px] text-ink-mute">Avg View Duration</div>
+                    <div className="font-mono text-sm font-semibold text-ink tabular-nums">
+                      {(ch.retention?.average_view_duration_s ?? ch.average_view_duration_s ?? 0).toFixed(1)}s
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-ink-mute">Avg View Percentage</div>
+                    <div className="font-mono text-sm font-semibold text-emerald-300 tabular-nums">
+                      {(ch.retention?.average_view_percentage ?? ch.average_view_percentage ?? 0).toFixed(1)}%
+                    </div>
+                  </div>
                 </div>
 
                 {Array.isArray(ch.top_geographies) && ch.top_geographies.length > 0 ? (
