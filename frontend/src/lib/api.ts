@@ -1998,3 +1998,115 @@ export const toggleCommerceAutoInject = (enabled: boolean) =>
     body: JSON.stringify({ monetization_auto_inject: enabled }),
   })
 
+export type FlowActionType = 'veo_i2v' | 'veo_extend_chain' | 'local_sim_cutaway'
+export type FlowFormatMode = 'short_3d' | 'hybrid_longform'
+
+export interface FlowCharacterAnchor {
+  name: string
+  role: string
+  ref_tag: string
+  immutable_descriptor: string
+  image_prompt: string
+  negative_prompt: string
+}
+
+export interface FlowLocationAnchor {
+  id: string
+  name: string
+  ref_tag: string
+  lighting_palette: string
+  image_prompt: string
+}
+
+export interface FlowUsageStep {
+  step_number: number
+  title: string
+  detail: string
+  tip: string
+}
+
+export interface FlowScenePrompt {
+  scene_number: number
+  chapter: string
+  title: string
+  duration_s: number
+  credit_cost: number
+  flow_action_type: FlowActionType
+  required_refs: string[]
+  location_ref_id: string
+  keyframe_prompt: string
+  flow_video_prompt: string
+  camera_motion: string
+  continuity_note: string
+  narration_script: string
+  completed: boolean
+}
+
+export interface FlowSeriesPack {
+  id: string
+  week_label: string
+  episode_number: number
+  channel_id: number
+  market_region: 'US' | 'JP'
+  language: 'en-US' | 'ja'
+  aspect_ratio: '9:16' | '16:9'
+  format_mode: FlowFormatMode
+  series_slug: string
+  title: string
+  logline: string
+  credit_estimate: number
+  flow_clip_count: number
+  contains_synthetic_media: boolean
+  generation_source: 'curated_template' | 'gemini'
+  created_at: string
+  character_anchor: FlowCharacterAnchor
+  location_anchors: FlowLocationAnchor[]
+  usage_guide: FlowUsageStep[]
+  scenes: FlowScenePrompt[]
+}
+
+export interface FlowCreditBudget {
+  daily_limit: number
+  monthly_reserve_limit: number
+  veo_clip_cost: number
+  planned_credits_this_week: number
+  completed_credits_this_week: number
+  active_packs_count: number
+}
+
+export interface FlowSeriesListResponse {
+  items: FlowSeriesPack[]
+  total: number
+  budget: FlowCreditBudget
+  default_usage_guide: FlowUsageStep[]
+}
+
+export const getFlowSeriesList = (marketRegion?: 'US' | 'JP') => {
+  const qs = marketRegion ? `?market_region=${encodeURIComponent(marketRegion)}` : ''
+  return api<FlowSeriesListResponse>(`/flow-studio/series${qs}`)
+}
+
+export const generateFlowSeries = (payload: {
+  market_region: 'US' | 'JP'
+  format_mode: FlowFormatMode
+  theme_hint?: string
+  use_ai?: boolean
+}) =>
+  api<FlowSeriesPack>('/flow-studio/series/generate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+
+export const toggleFlowSceneDone = (packId: string, sceneNumber: number, completed: boolean) =>
+  api<FlowSeriesPack>(`/flow-studio/series/${encodeURIComponent(packId)}/scenes/${sceneNumber}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ completed }),
+  })
+
+export const deleteFlowSeries = (packId: string) =>
+  api<{ deleted: boolean; id: string }>(`/flow-studio/series/${encodeURIComponent(packId)}`, {
+    method: 'DELETE',
+  })
+
