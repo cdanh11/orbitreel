@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 from app.core import ffmpeg as ff
 from app.core.config import get_settings
@@ -21,28 +21,21 @@ from app.render.asmr_arcade import render_arcade_frames
 from app.render.asmr_audio import (
     AudioEvent,
     choose_melody_for_language,
-    synthesize_hybrid_asmr_audio,
 )
 from app.render.asmr_cascade import CASCADE_MODES, render_cascade_frames
 from app.render.asmr_materials import render_material_lab_frames
 from app.render.asmr_materials_v2 import MATERIAL_V2_MODES, render_material_v2_frames
 from app.render.physics import (
-    BALL_MULTIPLY_VARIANTS,
+    _FINALE_TEXTS,
+    _HOOK_DEFAULTS,
+    _PIXEL_ART_PATTERNS,
     PALETTES,
-    PHYSICS_MODES,
     SCALES_HZ,
     PhysicsASMRConfig,
     PhysicsASMRResult,
-    _Ball,
-    _FINALE_TEXTS,
-    _FloatTag,
-    _GlassShard,
-    _HOOK_DEFAULTS,
-    _PIXEL_ART_PATTERNS,
-    _Particle,
-    _Shockwave,
     _add_sparks,
     _angle_in_gap,
+    _Ball,
     _blend_rgb,
     _blit_comet_trails_max,
     _blit_sprites_max,
@@ -54,13 +47,20 @@ from app.render.physics import (
     _draw_float_tags,
     _draw_multiplier_hopper,
     _draw_neon_circle,
+    _FloatTag,
     _generate_floor_cracks,
     _generate_ring_cracks,
+    _GlassShard,
+    _Particle,
     _resolve_ball_multiply_variant,
     _resolve_hud_font,
+    _Shockwave,
     _trigger_finale_explosion,
     choose_defaults_for_language,
     synthesize_asmr_audio,
+)
+from app.render.physics import (
+    PHYSICS_MODES as PHYSICS_MODES,
 )
 
 logger = logging.getLogger(__name__)
@@ -177,7 +177,6 @@ def render_physics_asmr(
     mul_trail_head = 0
     mul_trail_filled = 0
     mul_active = 1
-    mul_next_wave_t = 0.0
     mul_sprites_big: list[np.ndarray] = []
     mul_sprites_mid: list[np.ndarray] = []
     mul_sprites_small: list[np.ndarray] = []
@@ -250,14 +249,12 @@ def render_physics_asmr(
             mul_pos[0] = [cx - 32 * s, cy - 90 * s]
             mul_vel[0] = [345.0 * s, -175.0 * s]
             mul_cidx[0] = 0
-            mul_next_wave_t = min(1.8, duration_s * 0.14)
             ring_cracks = _generate_ring_cracks(cx, cy, arena_r, s, seed)
         else:
             mul_pos[0] = [cx + rng.uniform(-10, 10) * s, hop_t + 26 * s]
             mul_vel[0] = [rng.choice((-1, 1)) * 115.0 * s, 145.0 * s]
             mul_prev_y[0] = mul_pos[0, 1]
             mul_cidx[0] = 0
-            mul_next_wave_t = min(1.8, duration_s * 0.14)
             floor_cracks = _generate_floor_cracks(hop_l, hop_r, hop_b, s, seed)
             mg_pegs = [
                 {
@@ -887,7 +884,6 @@ def render_physics_asmr(
                                             ]
                                             mul_active = new_n
                                             eg_last_split_t = t_sub
-                                            mul_next_wave_t = t_sub + max(0.16, act_end / 18.0)
                                             eg_portal_flash = 1.0
                                             bounces += 1
                                             tag_txt = "+1 → ×2" if added == 1 else f"+{added} → ×2"
@@ -1190,7 +1186,7 @@ def render_physics_asmr(
                                             nozzle_flash = 1.0
 
                                     # Trigger exact clone burst on gate cross:
-                                    # Gate 1 ("×2") spawns +1 ball per crossing ball; Gate 2 ("+5") spawns +5 balls per crossing ball.
+                                    # Gate 1 ("×2"): +1 ball; Gate 2 ("+5"): +5 balls per crossing.
                                     gate_crossed = len(hit_g1) > 0 or len(hit_g2) > 0
                                     if (
                                         gate_crossed
@@ -1202,10 +1198,14 @@ def render_physics_asmr(
                                         n_g2 = len(hit_g2)
                                         batch = n_g1 + 5 * n_g2
                                         if n_g2 > 0 and n_g1 == 0:
-                                            tag_label = "+5!" if n_g2 == 1 else f"+{min(max_balls - old_n, batch)}!"
+                                            add_n = min(max_balls - old_n, batch)
+                                            tag_label = "+5!" if n_g2 == 1 else f"+{add_n}!"
                                             tag_col = (255, 204, 77)
                                         elif n_g1 > 0 and n_g2 == 0:
-                                            tag_label = "+1 → ×2" if n_g1 == 1 else f"+{min(max_balls - old_n, batch)} → ×2"
+                                            add_n = min(max_balls - old_n, batch)
+                                            tag_label = (
+                                                "+1 → ×2" if n_g1 == 1 else f"+{add_n} → ×2"
+                                            )
                                             tag_col = (56, 232, 255)
                                         else:
                                             tag_label = f"+{min(max_balls - old_n, batch)}!"
@@ -1250,7 +1250,6 @@ def render_physics_asmr(
                                             ]
                                             mul_active = new_n
                                             mg_last_spawn_t = t_sub
-                                            mul_next_wave_t = t_sub + max(0.16, act_end / 18.0)
                                             bounces += 1
                                             float_tags.append(
                                                 _FloatTag(
