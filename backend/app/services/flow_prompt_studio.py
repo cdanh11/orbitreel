@@ -16,10 +16,10 @@ from pydantic import BaseModel, Field
 from app.ai.gemini import GeminiError, collect_api_keys, generate_structured
 from app.core.config import get_settings
 from app.services.flow_topic_brain import (
-    FlowTopicCandidate,
     build_blueprint_from_topic,
-    discover_flow_topics,
+    research_and_evaluate_flow_topics,
 )
+from app.services.flow_topic_evaluator import EvaluatedTopicCandidate
 
 MarketRegion = Literal["US", "JP"]
 FormatMode = Literal["short_3d", "hybrid_longform"]
@@ -107,6 +107,8 @@ class FlowSeriesPack(BaseModel):
     target_date: str = ""
     archetype: str = "what_if_physics"
     topic_score: int = 88
+    verdict: str = ""
+    evaluator_unit: str = ""
     sequel_hook: str = ""
     created_at: str
     character_anchor: FlowCharacterAnchor
@@ -1393,6 +1395,8 @@ def _create_pack_from_blueprint(
         target_date=target_date or _vn_today_str(),
         archetype=str(blueprint.get("archetype") or "what_if_physics"),
         topic_score=int(blueprint.get("topic_score") or 88),
+        verdict=str(blueprint.get("verdict") or ""),
+        evaluator_unit=str(blueprint.get("evaluator_unit") or ""),
         sequel_hook=str(blueprint.get("sequel_hook") or ""),
         created_at=datetime.now(UTC).isoformat(),
         character_anchor=char,
@@ -1458,7 +1462,7 @@ def generate_weekly_series_pack(
     archetype: str | None = None,
     schedule_slot: ScheduleSlot = "adhoc",
     target_date: str | None = None,
-    topic_candidate: FlowTopicCandidate | None = None,
+    topic_candidate: EvaluatedTopicCandidate | None = None,
     store_path: Path | None = None,
 ) -> FlowSeriesPack:
     """Generate a new weekly Flow series pack with anti-repetition rotation and continuity."""
@@ -1472,27 +1476,28 @@ def generate_weekly_series_pack(
 
         if topic_candidate is not None:
             blueprint = build_blueprint_from_topic(topic_candidate)
+            blueprint["verdict"] = topic_candidate.verdict
+            blueprint["evaluator_unit"] = topic_candidate.evaluator_unit
             same_slug = sum(1 for p in packs if p.series_slug == blueprint["series_slug"])
             episode_number = same_slug + 1
-            if topic_candidate.source == "gemini_scout":
-                source = "gemini"
+            source = "gemini"
         elif archetype:
-            discovered = discover_flow_topics(
+            report = research_and_evaluate_flow_topics(
                 market_region=market_region,
                 archetype=archetype,
                 format_mode=format_mode,
                 keyword=theme_hint.strip(),
                 limit=3,
-                use_ai=use_ai,
                 used_titles=[p.title for p in packs],
             )
-            if discovered:
-                chosen_topic = discovered[0]
+            if report.status == "ok" and report.approved_candidates:
+                chosen_topic = report.approved_candidates[0]
                 blueprint = build_blueprint_from_topic(chosen_topic)
+                blueprint["verdict"] = chosen_topic.verdict
+                blueprint["evaluator_unit"] = chosen_topic.evaluator_unit
                 same_slug = sum(1 for p in packs if p.series_slug == blueprint["series_slug"])
                 episode_number = same_slug + 1
-                if chosen_topic.source == "gemini_scout":
-                    source = "gemini"
+                source = "gemini"
             else:
                 blueprint, episode_number = _pick_blueprint(market_region, packs)
         else:
@@ -1560,19 +1565,26 @@ def run_daily_50cr_prep(
         region = "JP" if cfg.last_daily_region == "US" else "US"
 
     used_titles = [p.title for p in packs]
-    candidates = discover_flow_topics(
+    report = research_and_evaluate_flow_topics(
         market_region=region,
         archetype=cfg.preferred_archetype or None,
         format_mode="short_3d",
-        limit=3,
-        use_ai=cfg.use_ai_discovery,
+        limit=5,
         used_titles=used_titles,
     )
-    chosen = candidates[0] if candidates else None
+    if report.status != "ok" or not report.approved_candidates:
+        return {
+            "created": False,
+            "reason": "research_unavailable",
+            "detail": report.status_message,
+            "today_date": today_str,
+            "pack": None,
+        }
+
+    chosen = report.approved_candidates[0]
     new_pack = generate_weekly_series_pack(
         market_region=region,
         format_mode="short_3d",
-        use_ai=cfg.use_ai_discovery,
         schedule_slot="daily_50cr",
         target_date=today_str,
         topic_candidate=chosen,
