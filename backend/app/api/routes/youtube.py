@@ -7,6 +7,7 @@ import logging
 import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
@@ -19,11 +20,13 @@ from app.ai.scripter import generate_comment_reply
 from app.api.routes.mcn import PublishQueueItemOut
 from app.core.config import get_settings
 from app.core.db import get_session
+from app.core.security import issue_oauth_state, require_api_key, verify_oauth_state
 from app.models import (
     Channel,
     ChannelComment,
     Output,
     ProductionProject,
+    ProjectStatus,
     PublishRecord,
 )
 from app.publishers.youtube import (
@@ -119,6 +122,11 @@ def youtube_auth_url(channel_id: int, session: Session = Depends(get_session)) -
         url = build_auth_url(channel_id)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    csrf_state = issue_oauth_state(channel_id)
+    parsed = urlparse(url)
+    qs = parse_qs(parsed.query, keep_blank_values=True)
+    qs["state"] = [csrf_state]
+    url = urlunparse(parsed._replace(query=urlencode(qs, doseq=True)))
     return {"url": url, "auth_url": url}
 
 
@@ -129,10 +137,9 @@ def youtube_oauth_callback(
     state: str = Query(...),
     session: Session = Depends(get_session),
 ) -> Any:
-    try:
-        channel_id = int(state)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail="state channel_id không hợp lệ") from exc
+    channel_id = verify_oauth_state(state)
+    if channel_id is None:
+        raise HTTPException(status_code=422, detail="OAuth state không hợp lệ hoặc đã hết hạn")
 
     channel = session.get(Channel, channel_id)
     if channel is None:
@@ -193,7 +200,7 @@ def youtube_oauth_callback(
     return result
 
 
-@router.post("/sync")
+@router.post("/sync", dependencies=[Depends(require_api_key)])
 def sync_youtube(
     channel_id: int | None = Query(None),
     session: Session = Depends(get_session),
@@ -229,7 +236,7 @@ def sync_youtube(
     }
 
 
-@router.post("/publish/{project_id}", response_model=PublishQueueItemOut)
+@router.post("/publish/{project_id}", response_model=PublishQueueItemOut, dependencies=[Depends(require_api_key)])
 def publish_project_to_youtube(
     project_id: int,
     payload: PublishToYouTubeRequest | None = None,
@@ -238,6 +245,11 @@ def publish_project_to_youtube(
     project = session.get(ProductionProject, project_id)
     if project is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy dự án")
+    if project.status != ProjectStatus.APPROVED.value:
+        raise HTTPException(
+            status_code=422,
+            detail="Dự án phải ở trạng thái approved trước khi xuất bản",
+        )
     if not project.output_id:
         raise HTTPException(status_code=422, detail="Dự án chưa có video thành phẩm để xuất bản")
     output = session.get(Output, project.output_id)
@@ -246,6 +258,20 @@ def publish_project_to_youtube(
     channel = session.get(Channel, project.channel_id)
     if channel is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy kênh")
+
+    existing = session.scalar(
+        select(PublishRecord).where(
+            PublishRecord.channel_id == channel.id,
+            PublishRecord.output_id == output.id,
+            PublishRecord.platform == "youtube",
+            PublishRecord.status.in_(("scheduled", "published", "simulated")),
+        )
+    )
+    if existing is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="Video này đã được xuất bản hoặc lên lịch trên kênh này",
+        )
 
     settings = get_settings()
     req = payload or PublishToYouTubeRequest()
@@ -290,7 +316,7 @@ def publish_project_to_youtube(
         title=title[:300],
         visibility="scheduled",
         scheduled_publish_at=scheduled_dt,
-        status="scheduled" if pub_res.success else "failed",
+        status=("simulated" if dry_run else "scheduled") if pub_res.success else "failed",
         error=pub_res.error,
     )
     session.add(rec)
@@ -318,7 +344,7 @@ def list_comments(
     return [_to_comment_out(c, session) for c in rows]
 
 
-@router.post("/comments/sync")
+@router.post("/comments/sync", dependencies=[Depends(require_api_key)])
 def sync_comments(
     channel_id: int | None = Query(None),
     session: Session = Depends(get_session),
@@ -348,7 +374,7 @@ def sync_comments(
     }
 
 
-@router.post("/comments/{comment_id}/suggest-reply", response_model=ChannelCommentOut)
+@router.post("/comments/{comment_id}/suggest-reply", response_model=ChannelCommentOut, dependencies=[Depends(require_api_key)])
 def suggest_comment_reply(
     comment_id: int,
     session: Session = Depends(get_session),
@@ -372,7 +398,7 @@ def suggest_comment_reply(
     return _to_comment_out(comment, session)
 
 
-@router.post("/comments/{comment_id}/reply", response_model=ChannelCommentOut)
+@router.post("/comments/{comment_id}/reply", response_model=ChannelCommentOut, dependencies=[Depends(require_api_key)])
 def send_comment_reply(
     comment_id: int,
     payload: ReplyCommentRequest,
@@ -397,7 +423,7 @@ def send_comment_reply(
     return _to_comment_out(comment, session)
 
 
-@router.post("/comments/{comment_id}/ignore", response_model=ChannelCommentOut)
+@router.post("/comments/{comment_id}/ignore", response_model=ChannelCommentOut, dependencies=[Depends(require_api_key)])
 def ignore_comment(comment_id: int, session: Session = Depends(get_session)) -> ChannelCommentOut:
     comment = session.get(ChannelComment, comment_id)
     if comment is None:
