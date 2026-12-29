@@ -3,29 +3,37 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import subprocess
-import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from googleapiclient.discovery import build
-from googleapiclient.http import MediaFileUpload
+from sqlalchemy import select
 
-from app.publishers.youtube import _load_credentials
+from app.core.config import get_settings
+from app.core.db import SessionLocal
+from app.core.locks import FileLock, LockAcquisitionError
+from app.core.paths import DATA_DIR, OUT_DIR
+from app.models import (
+    ApprovalMode,
+    Channel,
+    Output,
+    OutputStatus,
+    ProductionProject,
+    ProjectStatus,
+)
 from app.render.physics_asmr import PhysicsASMRConfig, render_physics_asmr
 
 logger = logging.getLogger(__name__)
 
 VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
-STATE_PATH = PROJECT_ROOT / "data" / "autopilot_12h_state.json"
-RUNS_DIR = PROJECT_ROOT / "cutroom_demos" / "autopilot_runs"
-
-_RUN_LOCK = threading.Lock()
+STATE_PATH = DATA_DIR / "autopilot_12h_state.json"
+LOCK_PATH = DATA_DIR / "autopilot_12h.lock"
 
 ASMR_ROTATION: list[dict[str, Any]] = [
     {
@@ -216,7 +224,7 @@ FLOW_SURPLUS_TOPICS: list[dict[str, str]] = [
 
 def _default_state() -> dict[str, Any]:
     return {
-        "enabled": True,
+        "enabled": False,
         "interval_hours": 12,
         "schedule_hours_vn": [8, 20],
         "last_asmr_run_at": None,
@@ -235,15 +243,15 @@ def load_state() -> dict[str, Any]:
         return state
     try:
         raw = json.loads(STATE_PATH.read_text(encoding="utf-8"))
-        base = _default_state()
-        if isinstance(raw, dict):
-            base.update(raw)
-        return base
-    except Exception as exc:
-        logger.warning("Failed to read autopilot state, resetting: %s", exc)
-        state = _default_state()
-        save_state(state)
-        return state
+    except json.JSONDecodeError as exc:
+        logger.error("Corrupt autopilot state JSON at %s: %s", STATE_PATH, exc)
+        raise RuntimeError(f"Corrupt autopilot state JSON at {STATE_PATH}: {exc}") from exc
+    if not isinstance(raw, dict):
+        logger.error("Invalid autopilot state structure at %s (expected dict)", STATE_PATH)
+        raise RuntimeError(f"Invalid autopilot state structure at {STATE_PATH}: expected JSON object")
+    base = _default_state()
+    base.update(raw)
+    return base
 
 
 def save_state(state: dict[str, Any]) -> None:
@@ -252,7 +260,7 @@ def save_state(state: dict[str, Any]) -> None:
 
 
 def set_enabled(enabled: bool) -> dict[str, Any]:
-    with _RUN_LOCK:
+    with FileLock(LOCK_PATH, blocking=True):
         state = load_state()
         state["enabled"] = bool(enabled)
         save_state(state)
@@ -271,24 +279,53 @@ def get_status() -> dict[str, Any]:
     }
 
 
+def _parse_fps(rate_str: str | None) -> float:
+    if not rate_str or rate_str == "0/0":
+        return 0.0
+    if "/" in rate_str:
+        num_s, den_s = rate_str.split("/", 1)
+        den = float(den_s)
+        return float(num_s) / den if den > 0 else 0.0
+    return float(rate_str)
+
+
 def _verify_media(mp4_path: Path) -> dict[str, Any]:
-    dur = float(
-        subprocess.check_output(
-            [
-                "ffprobe",
-                "-v",
-                "error",
-                "-show_entries",
-                "format=duration",
-                "-of",
-                "default=noprint_wrappers=1:nokey=1",
-                str(mp4_path),
-            ],
-            text=True,
-        ).strip()
+    settings = get_settings()
+    ffprobe_bin = str(settings.resolve_ffprobe())
+    ffmpeg_bin = str(settings.resolve_ffmpeg())
+
+    probe_raw = subprocess.check_output(
+        [
+            ffprobe_bin,
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration:stream=codec_type,width,height,r_frame_rate,avg_frame_rate",
+            "-of",
+            "json",
+            str(mp4_path),
+        ],
+        text=True,
     )
+    probe_json = json.loads(probe_raw or "{}")
+    dur = float((probe_json.get("format") or {}).get("duration") or 0.0)
+    streams = probe_json.get("streams") or []
+    video_stream = next((s for s in streams if s.get("codec_type") == "video"), None)
+    if video_stream is None:
+        raise RuntimeError(f"QA failed for {mp4_path.name}: missing video stream")
+
+    width = int(video_stream.get("width") or 0)
+    height = int(video_stream.get("height") or 0)
+    fps = _parse_fps(video_stream.get("r_frame_rate")) or _parse_fps(
+        video_stream.get("avg_frame_rate")
+    )
+    if width <= 0 or height <= 0 or fps <= 0.0:
+        raise RuntimeError(
+            f"QA failed for {mp4_path.name}: invalid video stream {width}x{height}@{fps:.2f}fps"
+        )
+
     vol_stderr = subprocess.run(
-        ["ffmpeg", "-i", str(mp4_path), "-af", "volumedetect", "-f", "null", "-"],
+        [ffmpeg_bin, "-i", str(mp4_path), "-af", "volumedetect", "-f", "null", "-"],
         capture_output=True,
         text=True,
     ).stderr
@@ -301,67 +338,216 @@ def _verify_media(mp4_path: Path) -> dict[str, Any]:
                 pass
     if dur < 10.0 or mean_db <= -35.0:
         raise RuntimeError(f"QA failed for {mp4_path.name}: dur={dur:.2f}s mean_volume={mean_db} dB")
-    return {"duration_s": round(dur, 2), "mean_volume_db": mean_db}
+    return {
+        "duration_s": round(dur, 2),
+        "mean_volume_db": mean_db,
+        "width": width,
+        "height": height,
+        "fps": round(fps, 2),
+    }
 
 
-def _next_us_golden_publish_at_iso() -> str:
-    """Return next US Prime Time slot (22:00 VN = 15:00Z / 10:00 EST)."""
-    now_vn = datetime.now(VN_TZ)
-    candidate_vn = now_vn.replace(hour=22, minute=0, second=0, microsecond=0)
-    if now_vn >= candidate_vn - timedelta(minutes=15):
-        candidate_vn = candidate_vn + timedelta(days=1)
-    return candidate_vn.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+def _compute_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
-def _upload_public_youtube(
-    channel_id: int,
-    file_path: Path,
+def _deterministic_seed(date_str: str, key: str, channel_slug: str) -> int:
+    digest = hashlib.sha256(f"{date_str}:{key}:{channel_slug}".encode("utf-8")).hexdigest()
+    return int(digest[:8], 16) % 2_147_483_647 or 1
+
+
+def _select_next_rotation_item(state: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    start_idx = int(state.get("asmr_rotation_index") or 0) % len(ASMR_ROTATION)
+    recent_keys = {
+        str(entry.get("mode_or_topic") or "")
+        for entry in (state.get("history") or [])[:4]
+        if isinstance(entry, dict) and entry.get("status") != "failed"
+    }
+    recent_titles: set[str] = set()
+    try:
+        with SessionLocal() as db:
+            rows = db.scalars(
+                select(ProductionProject.title)
+                .order_by(ProductionProject.id.desc())
+                .limit(12)
+            ).all()
+            recent_titles = {str(t or "").strip() for t in rows if t}
+    except Exception as exc:
+        logger.debug("Skipping DB recent-title check: %s", exc)
+
+    for offset in range(len(ASMR_ROTATION)):
+        idx = (start_idx + offset) % len(ASMR_ROTATION)
+        candidate = ASMR_ROTATION[idx]
+        if (
+            candidate["key"] not in recent_keys
+            and candidate["title_en"] not in recent_titles
+            and candidate["title_ja"] not in recent_titles
+        ):
+            return idx, candidate
+    return start_idx, ASMR_ROTATION[start_idx]
+
+
+def _resolve_channel(db, preferred_id: int, market_region: str) -> Channel | None:
+    ch = db.get(Channel, preferred_id)
+    if ch is not None:
+        return ch
+    return db.scalar(
+        select(Channel)
+        .where(Channel.market_region == market_region, Channel.active.is_(True))
+        .order_by(Channel.id.asc())
+        .limit(1)
+    )
+
+
+def _run_channel_asmr_unit(
+    *,
+    item: dict[str, Any],
+    date_str: str,
+    channel_slug: str,
+    preferred_channel_id: int,
+    market_region: str,
+    language: str,
+    palette: str,
+    scale: str,
+    hook_text: str,
     title: str,
     description: str,
     tags: list[str],
-    category_id: str = "24",
-    default_language: str = "en-US",
-    default_audio_language: str = "en-US",
-    publish_at: str | None = None,
-) -> str:
-    creds = _load_credentials(channel_id)
-    if creds is None:
-        raise RuntimeError(f"Missing or expired OAuth credentials for channel_id={channel_id}")
-    youtube = build("youtube", "v3", credentials=creds)
-    status_obj: dict[str, Any] = {
-        "privacyStatus": "private" if publish_at else "public",
-        "selfDeclaredMadeForKids": False,
-    }
-    if publish_at:
-        status_obj["publishAt"] = publish_at
-    body = {
-        "snippet": {
-            "title": title[:100],
-            "description": description[:5000],
-            "tags": tags,
-            "categoryId": category_id,
-            "defaultLanguage": default_language,
-            "defaultAudioLanguage": default_audio_language,
-        },
-        "status": status_obj,
-    }
-    media = MediaFileUpload(str(file_path), chunksize=4 * 1024 * 1024, resumable=True)
-    req = youtube.videos().insert(part="snippet,status", body=body, media_body=media)
-    resp = None
-    while resp is None:
-        _status, resp = req.next_chunk()
-    vid = str(resp.get("id") or "")
-    return f"https://www.youtube.com/shorts/{vid}"
+    out_root: Path,
+) -> dict[str, Any]:
+    """Render, QA-verify, and stage 1 channel ASMR video into DB as awaiting_review."""
+    try:
+        channel_dir = out_root / date_str / channel_slug
+        channel_dir.mkdir(parents=True, exist_ok=True)
+        seed = _deterministic_seed(date_str, item["key"], channel_slug)
+
+        cfg = PhysicsASMRConfig(
+            mode=item["mode"],
+            map_variant=item["map_variant"],
+            arena_shape=item["arena_shape"],
+            target_count=int(item["target_count"]),
+            num_rings=int(item["num_rings"]),
+            fps=60,
+            duration_s=32.0,
+            language=language,
+            palette=palette,
+            scale=scale,
+            hook_text=hook_text,
+            seed=seed,
+        )
+        res = render_physics_asmr(cfg, output_dir=channel_dir, channel_slug=channel_slug)
+        stamp = datetime.now(VN_TZ).strftime("%H%M%S")
+        mp4_path = channel_dir / f"asmr_{item['key']}_{channel_slug}_{stamp}.mp4"
+        Path(res.output_path).replace(mp4_path)
+
+        qa = _verify_media(mp4_path)
+        sha256 = _compute_sha256(mp4_path)
+
+        project_id: int | None = None
+        output_id: int | None = None
+        with SessionLocal() as db:
+            ch = _resolve_channel(db, preferred_channel_id, market_region)
+            if ch is not None:
+                output = Output(
+                    channel_id=ch.id,
+                    path=str(mp4_path),
+                    caption_text=description[:1000],
+                    hashtags=list(tags),
+                    duration_s=float(qa["duration_s"]),
+                    status=OutputStatus.PICKED.value,
+                    seed=seed,
+                    content_sha256=sha256,
+                    contains_synthetic_media=False,
+                    social_package={
+                        "youtube": {
+                            "title": title,
+                            "caption": description,
+                            "hashtags": list(tags),
+                        }
+                    },
+                )
+                db.add(output)
+                db.flush()
+                project = ProductionProject(
+                    channel_id=ch.id,
+                    title=title[:200],
+                    content_type="physics_asmr",
+                    source_mode="autopilot_12h",
+                    status=ProjectStatus.AWAITING_REVIEW.value,
+                    progress=100,
+                    language=language,
+                    aspect_ratio="9:16",
+                    approval_mode=ApprovalMode.REVIEW_OUTPUT.value,
+                    voice_enabled=False,
+                    pillar="asmr",
+                    series_slug=item["key"],
+                    contains_synthetic_media=False,
+                    social_package={
+                        "youtube": {
+                            "title": title,
+                            "caption": description,
+                            "hashtags": list(tags),
+                        }
+                    },
+                    qa_report=qa,
+                    output_id=output.id,
+                )
+                db.add(project)
+                db.commit()
+                db.refresh(output)
+                db.refresh(project)
+                output_id = output.id
+                project_id = project.id
+            else:
+                logger.warning(
+                    "No active %s channel found in DB; staged %s on disk only",
+                    market_region,
+                    mp4_path,
+                )
+
+        return {
+            "ok": True,
+            "channel_slug": channel_slug,
+            "file": str(mp4_path),
+            "seed": seed,
+            "content_sha256": sha256,
+            "qa": qa,
+            "output_id": output_id,
+            "project_id": project_id,
+            "status": ProjectStatus.AWAITING_REVIEW.value,
+            "error": None,
+        }
+    except Exception as exc:
+        logger.exception("Autopilot 12h channel unit %s failed: %s", channel_slug, exc)
+        return {
+            "ok": False,
+            "channel_slug": channel_slug,
+            "file": None,
+            "seed": None,
+            "content_sha256": None,
+            "qa": None,
+            "output_id": None,
+            "project_id": None,
+            "status": "failed",
+            "error": str(exc),
+        }
 
 
 def run_asmr_batch(force: bool = False) -> dict[str, Any]:
-    """Render 1 localized ASMR Short (US + JP) and publish Public to YouTube."""
-    if not _RUN_LOCK.acquire(blocking=False):
+    """Render localized ASMR Shorts (US + JP) and stage as awaiting_review (no auto-upload)."""
+    lock = FileLock(LOCK_PATH, blocking=False)
+    try:
+        lock.acquire()
+    except LockAcquisitionError:
         return {"skipped": True, "reason": "already_running"}
 
     try:
         state = load_state()
-        if not force and not state.get("enabled", True):
+        if not force and not state.get("enabled", False):
             return {"skipped": True, "reason": "disabled"}
 
         last_raw = state.get("last_asmr_run_at")
@@ -376,119 +562,108 @@ def run_asmr_batch(force: bool = False) -> dict[str, Any]:
             except ValueError:
                 pass
 
-        idx = int(state.get("asmr_rotation_index") or 0) % len(ASMR_ROTATION)
-        item = ASMR_ROTATION[idx]
-        stamp = datetime.now(VN_TZ).strftime("%Y%m%d_%H%M%S")
-        run_dir = RUNS_DIR / f"{stamp}_{item['key']}"
-        run_dir.mkdir(parents=True, exist_ok=True)
+        idx, item = _select_next_rotation_item(state)
+        date_str = datetime.now(VN_TZ).strftime("%Y-%m-%d")
+        out_root = get_settings().out_dir or OUT_DIR
 
-        us_cfg = PhysicsASMRConfig(
-            mode=item["mode"],
-            map_variant=item["map_variant"],
-            arena_shape=item["arena_shape"],
-            target_count=int(item["target_count"]),
-            num_rings=int(item["num_rings"]),
-            fps=60,
-            duration_s=32.0,
+        us_unit = _run_channel_asmr_unit(
+            item=item,
+            date_str=date_str,
+            channel_slug="us-en",
+            preferred_channel_id=4,
+            market_region="US",
             language="en",
             palette=item["palette_us"],
             scale="pentatonic_warm",
             hook_text=item["hook_en"],
+            title=item["title_en"],
+            description=item["desc_en"],
+            tags=item["tags_en"],
+            out_root=out_root,
         )
-        jp_cfg = PhysicsASMRConfig(
-            mode=item["mode"],
-            map_variant=item["map_variant"],
-            arena_shape=item["arena_shape"],
-            target_count=int(item["target_count"]),
-            num_rings=int(item["num_rings"]),
-            fps=60,
-            duration_s=32.0,
+        jp_unit = _run_channel_asmr_unit(
+            item=item,
+            date_str=date_str,
+            channel_slug="jp-ja",
+            preferred_channel_id=6,
+            market_region="JP",
             language="ja",
             palette=item["palette_jp"],
             scale="hirajoshi_jp",
             hook_text=item["hook_ja"],
-        )
-
-        us_res = render_physics_asmr(us_cfg, output_dir=run_dir, channel_slug="us-en")
-        us_mp4 = run_dir / f"asmr_{item['key']}_us_en.mp4"
-        Path(us_res.output_path).replace(us_mp4)
-        us_qa = _verify_media(us_mp4)
-
-        jp_res = render_physics_asmr(jp_cfg, output_dir=run_dir, channel_slug="jp-ja")
-        jp_mp4 = run_dir / f"asmr_{item['key']}_jp_ja.mp4"
-        Path(jp_res.output_path).replace(jp_mp4)
-        jp_qa = _verify_media(jp_mp4)
-
-        us_publish_at = _next_us_golden_publish_at_iso()
-        us_url = _upload_public_youtube(
-            channel_id=4,
-            file_path=us_mp4,
-            title=item["title_en"],
-            description=item["desc_en"],
-            tags=item["tags_en"],
-            default_language="en-US",
-            default_audio_language="en-US",
-            publish_at=us_publish_at,
-        )
-        jp_url = _upload_public_youtube(
-            channel_id=6,
-            file_path=jp_mp4,
             title=item["title_ja"],
             description=item["desc_ja"],
             tags=item["tags_ja"],
-            default_language="ja",
-            default_audio_language="ja",
-            publish_at=None,
+            out_root=out_root,
         )
+
+        any_ok = us_unit["ok"] or jp_unit["ok"]
+        both_ok = us_unit["ok"] and jp_unit["ok"]
+        batch_status = (
+            ProjectStatus.AWAITING_REVIEW.value
+            if both_ok
+            else ("partial_awaiting_review" if any_ok else "failed")
+        )
+        errors = [u["error"] for u in (us_unit, jp_unit) if u.get("error")]
 
         record = {
             "ts": now_utc.isoformat(),
             "kind": "asmr",
             "mode_or_topic": item["key"],
-            "us_url": us_url,
-            "jp_url": jp_url,
-            "us_file": str(us_mp4),
-            "jp_file": str(jp_mp4),
-            "us_qa": us_qa,
-            "jp_qa": jp_qa,
-            "status": "published",
-            "error": None,
+            "us_file": us_unit["file"],
+            "jp_file": jp_unit["file"],
+            "us_qa": us_unit["qa"],
+            "jp_qa": jp_unit["qa"],
+            "us_project_id": us_unit["project_id"],
+            "jp_project_id": jp_unit["project_id"],
+            "us_seed": us_unit["seed"],
+            "jp_seed": jp_unit["seed"],
+            "status": batch_status,
+            "error": "; ".join(errors) if errors else None,
         }
-        state["last_asmr_run_at"] = now_utc.isoformat()
-        state["asmr_rotation_index"] = (idx + 1) % len(ASMR_ROTATION)
+        if any_ok:
+            state["last_asmr_run_at"] = now_utc.isoformat()
+            state["asmr_rotation_index"] = (idx + 1) % len(ASMR_ROTATION)
         history = list(state.get("history") or [])
         history.insert(0, record)
         state["history"] = history[:20]
         save_state(state)
-        logger.info("Autopilot 12h published %s -> US=%s JP=%s", item["key"], us_url, jp_url)
+        logger.info(
+            "Autopilot 12h staged %s (%s) -> US project=%s JP project=%s",
+            item["key"],
+            batch_status,
+            us_unit["project_id"],
+            jp_unit["project_id"],
+        )
         return record
     except Exception as exc:
         logger.exception("Autopilot 12h run_asmr_batch failed: %s", exc)
-        state = load_state()
-        history = list(state.get("history") or [])
-        history.insert(
-            0,
-            {
-                "ts": datetime.now(UTC).isoformat(),
-                "kind": "asmr",
-                "mode_or_topic": "error",
-                "us_url": None,
-                "jp_url": None,
-                "status": "failed",
-                "error": str(exc),
-            },
-        )
-        state["history"] = history[:20]
-        save_state(state)
+        try:
+            state = load_state()
+            history = list(state.get("history") or [])
+            history.insert(
+                0,
+                {
+                    "ts": datetime.now(UTC).isoformat(),
+                    "kind": "asmr",
+                    "mode_or_topic": "error",
+                    "status": "failed",
+                    "error": str(exc),
+                },
+            )
+            state["history"] = history[:20]
+            save_state(state)
+        except Exception:
+            logger.exception("Failed to persist autopilot error state")
         return {"skipped": False, "status": "failed", "error": str(exc)}
     finally:
-        _RUN_LOCK.release()
+        lock.release()
 
 
 def maybe_run_startup_catchup() -> dict[str, Any]:
     """Run ASMR batch on startup if enabled and >= 12h elapsed since last run."""
     state = load_state()
-    if not state.get("enabled", True):
+    if not state.get("enabled", False):
         return {"skipped": True, "reason": "disabled"}
     return run_asmr_batch(force=False)
 
