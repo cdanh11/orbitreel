@@ -4,6 +4,7 @@ import {
   IconBolt,
   IconCalendar,
   IconFilm,
+  IconLayers,
   IconMessage,
   IconRadar,
   IconSearch,
@@ -86,6 +87,15 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
         keywords: 'studio duyet hang cho review queue experiment 3 pillar research',
         icon: <IconSparkles size={16} />,
         run: () => navigate('/studio'),
+      },
+      {
+        id: 'nav-flow-studio',
+        group: 'Điều hướng Cockpit',
+        label: 'Kịch bản Flow Tuần (Copy-Paste 3D)',
+        hint: '/flow-studio',
+        keywords: 'flow prompt series 3d veo character anchor copy paste tuan',
+        icon: <IconLayers size={16} />,
+        run: () => navigate('/flow-studio'),
       },
       {
         id: 'nav-automation',
