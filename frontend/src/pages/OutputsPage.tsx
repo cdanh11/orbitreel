@@ -1,20 +1,23 @@
 import { useCallback, useEffect, useState } from 'react'
 import { PageShell } from '../components/PageShell'
-import { Button, Field, Select, SkeletonCard } from '../components/ui'
+import { Badge, Button, Card, Field, Select, SkeletonCard } from '../components/ui'
 import { StatusDot } from '../components/StatusDot'
-import { SocialPackageTabs } from './StudioPage'
+import { SocialPackageTabs } from '../components/studio/SocialPackageCard'
 import {
   archiveExpiredOutputs,
+  cleanupIntermediateDisk,
   deleteOutput,
   getArchivalStatus,
+  getDiskUsage,
   listChannels,
   listOutputs,
   markOutputPublished,
   type ArchivalStatus,
   type Channel,
+  type CheckStatus,
+  type DiskUsageReport,
   type Output,
   type OutputStatus,
-  type CheckStatus,
 } from '../lib/api'
 import { formatDateTime, formatDuration, hashtagLabel, mediaOutUrl } from '../lib/format'
 
@@ -38,6 +41,8 @@ export function OutputsPage() {
   const [loading, setLoading] = useState(true)
   const [archivalStatus, setArchivalStatus] = useState<ArchivalStatus | null>(null)
   const [archiving, setArchiving] = useState(false)
+  const [diskUsage, setDiskUsage] = useState<DiskUsageReport | null>(null)
+  const [cleaningDisk, setCleaningDisk] = useState(false)
   const [socialModalOutput, setSocialModalOutput] = useState<Output | null>(null)
 
   const [filters, setFilters] = useState({
@@ -84,11 +89,42 @@ export function OutputsPage() {
     }
   }, [])
 
+  const loadDiskUsage = useCallback(async () => {
+    try {
+      setDiskUsage(await getDiskUsage())
+    } catch {
+      // ignore optional disk usage fetch failures
+    }
+  }, [])
+
   useEffect(() => {
     loadChannels()
     loadOutputs()
     void loadArchival()
-  }, [loadChannels, loadOutputs, loadArchival])
+    void loadDiskUsage()
+  }, [loadChannels, loadOutputs, loadArchival, loadDiskUsage])
+
+  const handleCleanupDisk = async () => {
+    setCleaningDisk(true)
+    setError(null)
+    setNotice(null)
+    try {
+      const res = await cleanupIntermediateDisk()
+      const freedMb = ((res.freed_bytes || 0) / (1024 * 1024)).toFixed(1)
+      setNotice(
+        `Đã dọn ${res.removed_files} file trung gian (${freedMb} MB), giữ nguyên toàn bộ final_*.mp4 & out/.`,
+      )
+      if (res.disk_usage) {
+        setDiskUsage(res.disk_usage)
+      } else {
+        await loadDiskUsage()
+      }
+    } catch (exc) {
+      setError(exc instanceof Error ? exc.message : String(exc))
+    } finally {
+      setCleaningDisk(false)
+    }
+  }
 
   const handleArchiveExpired = async () => {
     setArchiving(true)
@@ -177,6 +213,52 @@ export function OutputsPage() {
     >
       {error ? <p className="mb-4 text-sm text-neg">{error}</p> : null}
       {notice ? <p className="mb-4 text-sm text-pos">{notice}</p> : null}
+
+      <Card className="mb-6">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-sm font-medium text-ink">Dung lượng đĩa local (Mục tiêu &lt; 10 GB)</h2>
+              {diskUsage ? (
+                <Badge tone={diskUsage.over_cap ? 'red' : diskUsage.usage_pct >= 80 ? 'amber' : 'emerald'}>
+                  {diskUsage.total_gb.toFixed(2)} / {diskUsage.disk_cap_gb.toFixed(0)} GB ({diskUsage.usage_pct.toFixed(1)}%)
+                </Badge>
+              ) : (
+                <Badge tone="neutral">Đang đo...</Badge>
+              )}
+            </div>
+            <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-deep">
+              <div
+                className={`h-full transition-all ${
+                  diskUsage?.over_cap
+                    ? 'bg-neg'
+                    : (diskUsage?.usage_pct ?? 0) >= 80
+                      ? 'bg-warn'
+                      : 'bg-pos'
+                }`}
+                style={{ width: `${Math.min(100, diskUsage?.usage_pct ?? 0)}%` }}
+              />
+            </div>
+            {diskUsage ? (
+              <div className="mt-2 flex flex-wrap gap-4 font-mono text-[11px] text-ink-mute">
+                {Object.entries(diskUsage.directories).map(([name, dir]) => (
+                  <span key={name}>
+                    {name}/: <strong className="text-ink-dim">{dir.mb.toFixed(1)} MB</strong>
+                  </span>
+                ))}
+              </div>
+            ) : null}
+          </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={cleaningDisk}
+            onClick={() => void handleCleanupDisk()}
+          >
+            {cleaningDisk ? 'Đang dọn…' : 'Dọn file trung gian'}
+          </Button>
+        </div>
+      </Card>
 
       <div className="mb-6 rounded-xl border border-edge bg-panel p-4">
         <div className="grid gap-4 sm:grid-cols-3">
