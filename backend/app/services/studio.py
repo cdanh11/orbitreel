@@ -53,6 +53,7 @@ from app.models import (
 )
 from app.providers.audio_providers import fetch_dynamic_audio
 from app.providers.sourcing import source_assets_for_project
+from app.publishers.youtube import is_channel_connected as is_channel_connected
 from app.render.ai_story_pipeline import render_ai_visual_story
 from app.render.physics_asmr import (
     PHYSICS_MODES,
@@ -70,7 +71,6 @@ from app.services.studio_publish import (
     _extract_caption_from_social,
     _inject_chapter_timestamps,
     inject_monetization_into_social,
-    schedule_youtube_publish_for_project,
 )
 
 logger = logging.getLogger(__name__)
