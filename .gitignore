@@ -33,3 +33,18 @@ data/*client_secret*.json
 **/.vite/
 cutroom_demos/
 data/autopilot_12h_state.json
+data/social_queue/
+data/monetization_settings.json
+
+# Chặn cứng file media nặng & thư mục cache trùng lặp (tránh đẩy >5GB lên GitHub)
+backend/cache/
+backend/out/
+backend/tmp/
+*.mp4
+*.mov
+*.mkv
+*.wav
+*token*.json
+*secret*.json
+*.pem
+*.key
