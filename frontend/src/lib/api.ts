@@ -2000,6 +2000,64 @@ export const toggleCommerceAutoInject = (enabled: boolean) =>
 
 export type FlowActionType = 'veo_i2v' | 'veo_extend_chain' | 'local_sim_cutaway'
 export type FlowFormatMode = 'short_3d' | 'hybrid_longform'
+export type FlowScheduleSlot = 'daily_50cr' | 'weekend_longform' | 'adhoc'
+export type FlowChannelRotation = 'alternate' | 'US' | 'JP'
+
+export interface FlowArchetypeInfo {
+  id: string
+  label: string
+  description: string
+  ideal_for: string
+}
+
+export interface FlowTopicCandidate {
+  topic_id: string
+  market_region: 'US' | 'JP'
+  archetype: string
+  archetype_label: string
+  title: string
+  hook_question: string
+  logline: string
+  character_name: string
+  character_role: string
+  character_visual: string
+  location_1_name: string
+  location_1_lighting: string
+  location_2_name: string
+  location_2_lighting: string
+  why_it_works: string
+  sequel_hook: string
+  hook_power: number
+  visual_wow_for_veo: number
+  series_expansion_score: number
+  brand_safety_score: number
+  overall_score: number
+  source: 'curated_brain' | 'gemini_scout'
+  recommended_format: FlowFormatMode
+}
+
+export interface FlowTopicDiscoverResponse {
+  archetypes: FlowArchetypeInfo[]
+  candidates: FlowTopicCandidate[]
+}
+
+export interface FlowDailyAutoprepConfig {
+  daily_autoprep_enabled: boolean
+  daily_prep_hour: number
+  daily_prep_minute: number
+  channel_rotation: FlowChannelRotation
+  preferred_archetype: string
+  use_ai_discovery: boolean
+  last_daily_prep_date: string | null
+  last_daily_region: 'US' | 'JP' | null
+}
+
+export interface FlowRunDailyResponse {
+  created: boolean
+  reason: string
+  today_date: string
+  pack: FlowSeriesPack | null
+}
 
 export interface FlowCharacterAnchor {
   name: string
@@ -2058,6 +2116,11 @@ export interface FlowSeriesPack {
   flow_clip_count: number
   contains_synthetic_media: boolean
   generation_source: 'curated_template' | 'gemini'
+  schedule_slot: FlowScheduleSlot
+  target_date: string
+  archetype: string
+  topic_score: number
+  sequel_hook: string
   created_at: string
   character_anchor: FlowCharacterAnchor
   location_anchors: FlowLocationAnchor[]
@@ -2072,12 +2135,24 @@ export interface FlowCreditBudget {
   planned_credits_this_week: number
   completed_credits_this_week: number
   active_packs_count: number
+  today_date: string
+  today_daily_pack_id: string | null
+  today_daily_region: 'US' | 'JP' | null
+  today_daily_planned_credits: number
+  today_daily_completed_credits: number
+  today_daily_done: boolean
+  month_label: string
+  month_longform_planned_credits: number
+  month_longform_completed_credits: number
+  month_longform_packs_count: number
 }
 
 export interface FlowSeriesListResponse {
   items: FlowSeriesPack[]
   total: number
   budget: FlowCreditBudget
+  autoprep: FlowDailyAutoprepConfig
+  archetypes: FlowArchetypeInfo[]
   default_usage_guide: FlowUsageStep[]
 }
 
@@ -2091,11 +2166,42 @@ export const generateFlowSeries = (payload: {
   format_mode: FlowFormatMode
   theme_hint?: string
   use_ai?: boolean
+  archetype?: string
+  schedule_slot?: FlowScheduleSlot
+  topic_candidate?: FlowTopicCandidate
 }) =>
   api<FlowSeriesPack>('/flow-studio/series/generate', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
+  })
+
+export const discoverFlowTopics = (payload: {
+  market_region: 'US' | 'JP'
+  archetype?: string
+  format_mode: FlowFormatMode
+  keyword?: string
+  limit?: number
+  use_ai?: boolean
+}) =>
+  api<FlowTopicDiscoverResponse>('/flow-studio/topics/discover', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+
+export const updateFlowAutoprepConfig = (payload: Partial<FlowDailyAutoprepConfig>) =>
+  api<FlowDailyAutoprepConfig>('/flow-studio/autoprep', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+
+export const runDailyFlowPrepNow = (force = false) =>
+  api<FlowRunDailyResponse>('/flow-studio/autoprep/run-today', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ force }),
   })
 
 export const toggleFlowSceneDone = (packId: string, sceneNumber: number, completed: boolean) =>
