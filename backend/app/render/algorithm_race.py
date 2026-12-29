@@ -248,8 +248,8 @@ async def _synth_voice_async(text: str, out_mp3: Path, voice: str = "en-US-Andre
     await comm.save(str(out_mp3))
 
 
-def _probe_duration_s(ffmpeg_or_probe: str, media_path: Path) -> float:
-    probe = ffmpeg_or_probe.replace("ffmpeg", "ffprobe")
+def _probe_duration_s(ffmpeg_or_probe: str | Path, media_path: Path) -> float:
+    probe = str(ffmpeg_or_probe).replace("ffmpeg", "ffprobe")
     cmd = [
         probe,
         "-v",
@@ -348,7 +348,7 @@ def render_sorting_race_short(
     """Render a 1080x1920 60fps 3-way sorting race Short with US English voiceover."""
     out_file = Path(output_path)
     out_file.parent.mkdir(parents=True, exist_ok=True)
-    ffmpeg_bin = get_settings().resolve_ffmpeg()
+    ffmpeg_bin = str(get_settings().resolve_ffmpeg())
 
     rng = random.Random(seed)
     base_arr = list(range(1, n_elements + 1))
