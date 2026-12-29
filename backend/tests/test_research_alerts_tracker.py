@@ -1,4 +1,4 @@
-"""Tests for Phase 3: System Alerts, 4-layer Research Brain, YPP 2027 Tracker, Reconcile & Disk Usage."""
+"""Tests for Phase 3: System Alerts, 4-layer Research Brain, YPP 2027 Tracker & Reconcile."""
 
 from __future__ import annotations
 
