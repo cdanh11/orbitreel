@@ -56,7 +56,6 @@ from app.providers.audio_providers import fetch_dynamic_audio
 from app.providers.sourcing import source_assets_for_project
 from app.publishers.youtube import is_channel_connected, upload_scheduled_video
 from app.render.ai_story_pipeline import render_ai_visual_story
-from app.render.explainer_pipeline import render_explainer_3d
 from app.render.physics_asmr import (
     PHYSICS_MODES,
     PhysicsASMRConfig,
@@ -848,132 +847,8 @@ def _process_explainer_3d_project(
     channel: Channel,
     settings: Any,
 ) -> ProductionProject:
-    """Render a zero-credit pure-code 3D/Vector Explainer project and run QA + auto-publish."""
-    brief = project.brief_json or {}
-    project.status = ProjectStatus.SCRIPTING.value
-    project.progress = 15
-    session.commit()
-
-    def _on_progress(stage: str, pct: int) -> None:
-        status_map = {
-            "scripting": ProjectStatus.SCRIPTING.value,
-            "sourcing": ProjectStatus.SOURCING.value,
-            "rendering": ProjectStatus.RENDERING.value,
-            "qa_checking": ProjectStatus.QA_CHECKING.value,
-        }
-        project.status = status_map.get(stage, ProjectStatus.RENDERING.value)
-        project.progress = max(int(project.progress or 0), min(85, int(pct)))
-        session.commit()
-
-    voice_enabled = (
-        bool(brief["voice_enabled"])
-        if brief.get("voice_enabled") is not None
-        else (bool(project.voice_enabled) if project.voice_enabled is not None else True)
-    )
-    render_res = render_explainer_3d(
-        topic=str(brief.get("topic") or ""),
-        style_slug=str(brief.get("style_slug") or "kurzgesagt-cosmos"),
-        reference_url=str(brief.get("reference_url") or ""),
-        aspect_ratio=project.aspect_ratio or channel.aspect_ratio or "16:9",
-        duration_s=int(brief.get("duration_s") or 60),
-        language=project.language or channel.language or "en",
-        voice_enabled=voice_enabled,
-        fps=int(brief.get("fps") or 30),
-        channel_slug=channel.slug or "explainer-3d",
-        channel_name=channel.name,
-        project_id=project.id,
-        progress_callback=_on_progress,
-    )
-
-    project.status = ProjectStatus.QA_CHECKING.value
-    project.progress = 88
-
-    social_pkg = dict(render_res.social_package or {})
-    yt_title = str(
-        (social_pkg.get("youtube") or {}).get("title") or render_res.title or project.title
-    )
-    project.title = yt_title[:200]
-    project.social_package = social_pkg
-    project.voice_enabled = render_res.voice_enabled
-    project.audience_analysis = {
-        "style_slug": render_res.style_slug,
-        "topic": render_res.topic,
-        "bgm": render_res.bgm,
-        "repair_attempts": render_res.repair_attempts,
-        "chapters_count": len(render_res.chapters),
-    }
-    project.script_json = {
-        "title": project.title,
-        "theme": render_res.style_slug,
-        "style_slug": render_res.style_slug,
-        "bgm": render_res.bgm,
-        "narration": render_res.narration_script,
-        "chapters": render_res.chapters,
-    }
-
-    for existing in list(project.scenes):
-        session.delete(existing)
-    session.flush()
-
-    chapters = render_res.chapters or [
-        {
-            "start_s": 0.0,
-            "end_s": render_res.duration_s,
-            "title": render_res.title,
-            "narration": render_res.narration_script,
-            "on_screen_label": render_res.style_slug,
-            "visual_action": f"Explainer 3D ({render_res.style_slug})",
-            "sfx": "whoosh",
-        }
-    ]
-    for idx, ch in enumerate(chapters):
-        role = "hook" if idx == 0 else ("cta" if idx == len(chapters) - 1 else "body")
-        dur_s = max(1.0, float(ch.get("end_s", 5.0)) - float(ch.get("start_s", 0.0)))
-        session.add(
-            ProjectScene(
-                project_id=project.id,
-                scene_index=idx,
-                role=role,
-                narration_text=str(ch.get("narration") or ch.get("text") or ""),
-                on_screen_text=str(ch.get("on_screen_label") or ch.get("title") or "")[:300],
-                visual_type="ai_video_slot",
-                visual_query=render_res.topic[:300],
-                visual_prompt=str(ch.get("visual_action") or ""),
-                asset_path=str(render_res.output_path),
-                asset_source=f"explainer_engine:{render_res.style_slug}"[:60],
-                asset_license="Original Pure-Code Explainer (OrbitReel Engine)",
-                asset_attribution=f"Explainer 3D · {render_res.style_slug}"[:300],
-                sfx_cue=str(ch.get("sfx") or "none")[:40],
-                duration_s=dur_s,
-            )
-        )
-    session.commit()
-    session.refresh(project, ["scenes"])
-
-    compliance = ScriptComplianceVerdict(
-        safety_score=100,
-        quality_score=96,
-        policy_flags=[],
-        decision="passed",
-        reasoning=(
-            f"Explainer 3D ({render_res.style_slug}) nguyên bản 100%, "
-            f"đã vượt qua readcheck.mjs (repairs={render_res.repair_attempts})."
-        ),
-    )
-    return _finalize_project_output(
-        session=session,
-        project=project,
-        channel=channel,
-        settings=settings,
-        output_path=render_res.output_path,
-        thumbnail_path=render_res.thumbnail_path,
-        duration_s=render_res.duration_s,
-        expected_w=render_res.width,
-        expected_h=render_res.height,
-        expected_duration_s=render_res.duration_s,
-        compliance=compliance,
-        music=None,
-    )
+    """Legacy explainer_3d renderer has been removed."""
+    raise RuntimeError("Legacy explainer_3d renderer has been removed.")
 
 
 def build_story_brief(
