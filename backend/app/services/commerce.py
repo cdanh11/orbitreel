@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import zipfile
 from pathlib import Path
@@ -27,6 +28,38 @@ def default_disclosure_for_region(region: str, language: str = "vi") -> str:
     return "Lưu ý: Mô tả có chứa liên kết tiếp thị liên kết (Affiliate)."
 
 
+def _monetization_settings_path() -> Path:
+    return Path(get_settings().data_dir) / "monetization_settings.json"
+
+
+def get_monetization_settings() -> dict[str, Any]:
+    """Read persisted monetization settings (defaults to monetization_auto_inject=False)."""
+    path = _monetization_settings_path()
+    if not path.is_file():
+        return {"monetization_auto_inject": False}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            return {"monetization_auto_inject": bool(data.get("monetization_auto_inject", False))}
+    except Exception as exc:
+        logger.warning("Failed to read monetization_settings.json: %s", exc)
+    return {"monetization_auto_inject": False}
+
+
+def set_monetization_auto_inject(enabled: bool) -> dict[str, Any]:
+    """Persist monetization_auto_inject flag to data/monetization_settings.json."""
+    path = _monetization_settings_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {"monetization_auto_inject": bool(enabled)}
+    path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    return payload
+
+
+def _is_local_public_base_url(base_url: str) -> bool:
+    lowered = (base_url or "").strip().lower()
+    return "127.0.0.1" in lowered or "localhost" in lowered
+
+
 def build_tracked_offer_url(slug: str) -> str:
     base = str(getattr(get_settings(), "public_base_url", "http://127.0.0.1:8000") or "").rstrip(
         "/"
@@ -36,13 +69,20 @@ def build_tracked_offer_url(slug: str) -> str:
 
 def build_monetization_block(session: Session, channel: Channel) -> dict[str, Any]:
     """Build tracked affiliate/dropship CTA footer and pinned comment for a channel."""
+    auto_inject_enabled = bool(get_monetization_settings().get("monetization_auto_inject", False))
+    empty_block = {
+        "description_footer": "",
+        "pinned_comment": "",
+        "yt_pinned": "",
+        "fb_pinned": "",
+        "x_first_reply": "",
+        "ig_bio_cta": "",
+        "auto_inject_enabled": auto_inject_enabled,
+        "offers_used": [],
+    }
     mode = (channel.monetization_mode or "adsense_ypp").strip().lower()
     if mode not in ("affiliate_cta", "dropship_cta"):
-        return {
-            "description_footer": "",
-            "pinned_comment": "",
-            "offers_used": [],
-        }
+        return empty_block
 
     region = (channel.market_region or "VN").strip().upper()
     stmt = (
@@ -62,13 +102,21 @@ def build_monetization_block(session: Session, channel: Channel) -> dict[str, An
     )
     offers = session.scalars(stmt).all()
 
+    base_url = str(getattr(get_settings(), "public_base_url", "http://127.0.0.1:8000") or "")
+    use_direct_url = _is_local_public_base_url(base_url)
+
     lines: list[str] = []
     offers_used: list[dict[str, Any]] = []
     disclosure = ""
+    primary_label = ""
+    primary_url = ""
 
     for offer in offers:
-        tracked = build_tracked_offer_url(offer.slug)
+        tracked = offer.destination_url if use_direct_url else build_tracked_offer_url(offer.slug)
         cta_label = (offer.cta_text or offer.name).strip()
+        if not primary_url:
+            primary_label = cta_label
+            primary_url = tracked
         lines.append(f"{cta_label}: {tracked}")
         if not disclosure and (offer.disclosure_text or "").strip():
             disclosure = offer.disclosure_text.strip()
@@ -87,23 +135,30 @@ def build_monetization_block(session: Session, channel: Channel) -> dict[str, An
     cfg_url = str(cfg.get("cta_url") or "").strip()
     if not lines and (cfg_text or cfg_url):
         lines.append(f"{cfg_text}: {cfg_url}".strip(": "))
+        primary_label = cfg_text or "Featured Link"
+        primary_url = cfg_url
 
     if not lines:
-        return {
-            "description_footer": "",
-            "pinned_comment": "",
-            "offers_used": [],
-        }
+        return empty_block
 
     if not disclosure:
         disclosure = default_disclosure_for_region(region, channel.language)
 
     footer = "\n".join(lines) + f"\n{disclosure}"
     pinned_comment = f"{lines[0]}\n{disclosure}"
+    yt_pinned = pinned_comment
+    fb_pinned = pinned_comment
+    x_first_reply = f"{lines[0]} — {disclosure}"
+    ig_bio_cta = f"Link in bio: {primary_label} ({primary_url})" if primary_url else f"Link in bio: {primary_label}"
 
     return {
         "description_footer": footer,
         "pinned_comment": pinned_comment,
+        "yt_pinned": yt_pinned,
+        "fb_pinned": fb_pinned,
+        "x_first_reply": x_first_reply,
+        "ig_bio_cta": ig_bio_cta,
+        "auto_inject_enabled": auto_inject_enabled,
         "offers_used": offers_used,
     }
 

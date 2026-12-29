@@ -7,6 +7,7 @@ from app.api.routes import (
     clips,
     commerce,
     dashboard,
+    distribution,
     doctor,
     jobs,
     mcn,
@@ -31,6 +32,7 @@ api_router.include_router(automation.router)
 api_router.include_router(mcn.router)
 api_router.include_router(youtube.router)
 api_router.include_router(commerce.router)
+api_router.include_router(distribution.router)
 api_router.include_router(dashboard.router)
 api_router.include_router(schedules.router)
 api_router.include_router(storybook.router)
