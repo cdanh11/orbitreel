@@ -104,19 +104,22 @@ def _build_deterministic_package(
             f"Have you ever wondered how a single frame can carry an entire world of emotion? "
             f"That question was the starting point for '{clean_title}'.\n\n"
             f"In this 3D short film, we set out to explore {summary[:240]}. "
-            "Rather than relying on fast cuts or heavy exposition, we focused on lighting contrast, "
-            "camera movement, and subtle environmental cues so every scene breathes naturally. "
-            "Building a 3D world from scratch means every shadow, reflection, and sound effect has to earn its place. "
-            "During production, we iterated on pacing and framing to make sure the tension builds organically "
-            "and lands with a satisfying visual payoff at the end. Seeing viewers connect with small details "
-            "hidden in the background is always the most rewarding part of sharing a film like this.\n\n"
-            "If you could step inside one scene from this story, which moment would you choose and why? "
-            "Share your thoughts in the comments below!"
+            "Rather than relying on fast cuts or heavy exposition, we focused on "
+            "lighting contrast, camera movement, and subtle environmental cues so every "
+            "scene breathes naturally. Building a 3D world from scratch means every "
+            "shadow, reflection, and sound effect has to earn its place. During "
+            "production, we iterated on pacing and framing to make sure the tension "
+            "builds organically and lands with a satisfying visual payoff at the end. "
+            "Seeing viewers connect with small details hidden in the background is "
+            "always the most rewarding part of sharing a film like this.\n\n"
+            "If you could step inside one scene from this story, which moment would "
+            "you choose and why? Share your thoughts in the comments below!"
         )
         ig_caption = f"{fb_hook}\n\n{summary[:180]}\n\nFull 3D film on YouTube."
         ig_hashtags = ["#3DFilm", "#Animation", "#DigitalArt", "#ShortFilm"]
         x_hook = _clamp_text(
-            f"We built '{clean_title}' as an original 3D short film — every frame lit and paced for maximum atmosphere. Watch the opening:",
+            f"We built '{clean_title}' as an original 3D short film — every frame lit "
+            "and paced for maximum atmosphere. Watch the opening:",
             240,
         )
         x_reply = f"Watch '{clean_title}' on YouTube. What detail did you catch first?"
@@ -128,25 +131,32 @@ def _build_deterministic_package(
             "Like & subscribe for daily calming soundscapes."
         )
         yt_tags = ["asmr", "relaxing", "ambient", "sleep", "soundscape", "orbitreel"]
-        fb_hook = "Put your headphones on for the next 30 seconds." if not is_vi else "Đeo tai nghe vào và thư giãn trong 30 giây tới."
+        fb_hook = (
+            "Put your headphones on for the next 30 seconds."
+            if not is_vi
+            else "Đeo tai nghe vào và thư giãn trong 30 giây tới."
+        )
         fb_caption = f"{fb_hook}\n\n{summary[:220]}"
         fb_hashtags = ["#ASMR", "#Relaxing", "#Soundscape", "#Satisfying"]
         blog_title = f"Why {clean_title} Feels So Calming"
         blog_body = (
-            f"Sometimes all it takes is ten seconds of crisp, intentional sound to quiet a noisy day. "
-            f"That was our goal when designing '{clean_title}'.\n\n"
+            "Sometimes all it takes is ten seconds of crisp, intentional sound to quiet "
+            f"a noisy day. That was our goal when designing '{clean_title}'.\n\n"
             f"This session focuses on {summary[:240]}. "
-            "We paired gentle ambient sound design with steady visual pacing so the audio feels warm, "
-            "and never harsh on headphones. Great ASMR is all about restraint: leaving enough space between "
-            "each trigger so your mind can slow down and settle into the rhythm. Whether you use this for deep focus, "
-            "unwinding after work, or drifting off to sleep, every transition was balanced to stay smooth and steady "
-            "from start to finish.\n\n"
-            "Which texture or sound in this session gave you the strongest tingles? Let us know below!"
+            "We paired gentle ambient sound design with steady visual pacing so the "
+            "audio feels warm and never harsh on headphones. Great ASMR is all about "
+            "restraint: leaving enough space between each trigger so your mind can "
+            "slow down and settle into the rhythm. Whether you use this for deep focus, "
+            "unwinding after work, or drifting off to sleep, every transition was "
+            "balanced to stay smooth and steady from start to finish.\n\n"
+            "Which texture or sound in this session gave you the strongest tingles? "
+            "Let us know below!"
         )
         ig_caption = f"{fb_hook}\n\n{summary[:180]}"
         ig_hashtags = ["#ASMR", "#ASMRCommunity", "#OddlySatisfying", "#Relax"]
         x_hook = _clamp_text(
-            f"Headphones recommended: '{clean_title}' — pure, unhurried ASMR textures designed to help you reset.",
+            f"Headphones recommended: '{clean_title}' — pure, unhurried ASMR textures "
+            "designed to help you reset.",
             240,
         )
         x_reply = f"Watch '{clean_title}' on YouTube. Which moment was your favorite?"
@@ -184,7 +194,9 @@ def _apply_commerce_ctas(
 ) -> dict[str, Any]:
     yt_pinned = str(offer_block.get("yt_pinned") or offer_block.get("pinned_comment") or "").strip()
     fb_pinned = str(offer_block.get("fb_pinned") or offer_block.get("pinned_comment") or "").strip()
-    x_first_reply = str(offer_block.get("x_first_reply") or offer_block.get("pinned_comment") or "").strip()
+    x_first_reply = str(
+        offer_block.get("x_first_reply") or offer_block.get("pinned_comment") or ""
+    ).strip()
     ig_bio_cta = str(offer_block.get("ig_bio_cta") or "").strip()
 
     if yt_pinned:
@@ -231,7 +243,8 @@ def generate_multiplatform_package(
 
     if collect_api_keys():
         prompt = (
-            "You are a senior social media growth strategist. Generate a multi-platform distribution package "
+            "You are a senior social media growth strategist. "
+            "Generate a multi-platform distribution package "
             f"in language '{language}' for a '{normalized_kind}' video.\n"
             f"Title: {title}\n"
             f"Summary/Script: {script_or_summary or title}\n\n"
@@ -243,7 +256,8 @@ def generate_multiplatform_package(
             "- facebook_reels.caption: short engaging caption\n"
             "- facebook_reels.hashtags: 3-6 hashtags\n"
             "- facebook_blog.title: compelling article/post title\n"
-            "- facebook_blog.body: 150 to 300 words with an opening hook, narrative story, and closing discussion question\n"
+            "- facebook_blog.body: 150 to 300 words with an opening hook, "
+            "narrative story, and closing discussion question\n"
             "- instagram_reels.caption: aesthetic, concise caption\n"
             "- instagram_reels.hashtags: 4-8 hashtags\n"
             "- x.hook_tweet: <= 240 characters, curiosity-driven hook\n"
