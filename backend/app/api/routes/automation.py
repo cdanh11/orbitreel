@@ -314,7 +314,12 @@ def list_rules(session: Session = Depends(get_session)) -> list[AutomationRuleOu
     return [_to_rule_out(r, session) for r in rows]
 
 
-@router.post("/rules", response_model=AutomationRuleOut, status_code=201, dependencies=[Depends(require_api_key)])
+@router.post(
+    "/rules",
+    response_model=AutomationRuleOut,
+    status_code=201,
+    dependencies=[Depends(require_api_key)],
+)
 def create_rule(
     payload: AutomationRuleCreate,
     session: Session = Depends(get_session),
@@ -354,7 +359,9 @@ def create_rule(
     return _to_rule_out(rule, session)
 
 
-@router.patch("/rules/{rule_id}", response_model=AutomationRuleOut, dependencies=[Depends(require_api_key)])
+@router.patch(
+    "/rules/{rule_id}", response_model=AutomationRuleOut, dependencies=[Depends(require_api_key)]
+)
 def update_rule(
     rule_id: int,
     payload: AutomationRuleUpdate,
@@ -432,7 +439,11 @@ def list_trends(
     return [TrendTopicOut.model_validate(t) for t in rows]
 
 
-@router.post("/trends/discover", response_model=DiscoverTrendsResponse, dependencies=[Depends(require_api_key)])
+@router.post(
+    "/trends/discover",
+    response_model=DiscoverTrendsResponse,
+    dependencies=[Depends(require_api_key)],
+)
 def discover_trends(
     payload: DiscoverTrendsRequest | None = None,
     session: Session = Depends(get_session),
@@ -458,7 +469,12 @@ def discover_trends(
     )
 
 
-@router.post("/trends/{trend_id}/produce", response_model=ProjectOut, status_code=201, dependencies=[Depends(require_api_key)])
+@router.post(
+    "/trends/{trend_id}/produce",
+    response_model=ProjectOut,
+    status_code=201,
+    dependencies=[Depends(require_api_key)],
+)
 def produce_trend_video(
     trend_id: int,
     payload: ProduceTrendRequest | None = None,
@@ -510,7 +526,11 @@ def produce_trend_video(
     return _to_project_out(project, session)
 
 
-@router.post("/trends/{trend_id}/dismiss", response_model=TrendTopicOut, dependencies=[Depends(require_api_key)])
+@router.post(
+    "/trends/{trend_id}/dismiss",
+    response_model=TrendTopicOut,
+    dependencies=[Depends(require_api_key)],
+)
 def dismiss_trend(trend_id: int, session: Session = Depends(get_session)) -> TrendTopicOut:
     topic = session.get(TrendTopic, trend_id)
     if topic is None:
@@ -535,7 +555,12 @@ def list_product_queue(
     return [_to_queue_out(item, session) for item in rows]
 
 
-@router.post("/product-queue", response_model=ProductQueueItemOut, status_code=201, dependencies=[Depends(require_api_key)])
+@router.post(
+    "/product-queue",
+    response_model=ProductQueueItemOut,
+    status_code=201,
+    dependencies=[Depends(require_api_key)],
+)
 async def add_product_queue_item(
     channel_id: Annotated[int | None, Form()] = None,
     product_name: Annotated[str, Form()] = "",
