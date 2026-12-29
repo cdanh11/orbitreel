@@ -56,7 +56,10 @@ def test_all_five_publishers_registered_and_auth_checks(client, monkeypatch):
     assert {item["platform"] for item in data} == set(SUPPORTED_PLATFORMS)
 
 
-def test_offers_crud_redirect_tracking_and_monetization_block(client, session, create_channel):
+def test_offers_crud_redirect_tracking_and_monetization_block(
+    client, session, create_channel, monkeypatch
+):
+    monkeypatch.setattr(get_settings(), "public_base_url", "https://links.orbitreel.com")
     ch_us = create_channel(
         name="US Affiliate",
         market_region="US",
@@ -107,6 +110,9 @@ def test_offers_crud_redirect_tracking_and_monetization_block(client, session, c
     ch_us_row = session.get(Channel, ch_us["id"])
     block = commerce_service.build_monetization_block(session, ch_us_row)
     assert "/r/screenbar-halo" in block["description_footer"]
+    assert block["description_footer"].index("Disclosure:") < block["description_footer"].index(
+        "/r/screenbar-halo"
+    )
     assert "Shop on Amazon" in block["pinned_comment"]
     assert len(block["offers_used"]) == 1
 
