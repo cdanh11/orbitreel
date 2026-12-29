@@ -28,7 +28,9 @@ def _extract_platform_meta(
         else (social_meta if isinstance(social_meta, dict) else {})
     )
     title = str(meta.get("title") or getattr(output, "caption_text", "") or "OrbitReel")
-    caption = str(meta.get("caption") or meta.get("body") or getattr(output, "caption_text", "") or "")
+    caption = str(
+        meta.get("caption") or meta.get("body") or getattr(output, "caption_text", "") or ""
+    )
     hashtags = list(meta.get("hashtags") or getattr(output, "hashtags", []) or [])
     return {
         "title": title,
@@ -55,9 +57,7 @@ class _BaseSocialAdapter(SocialPublisherBase):
             return str(social_meta["_mode"] or mode).strip().lower()
         return (mode or "graph_api").strip().lower()
 
-    def _publish_graph_api(
-        self, output: Any, meta: dict[str, Any]
-    ) -> PublishResult:
+    def _publish_graph_api(self, output: Any, meta: dict[str, Any]) -> PublishResult:
         return PublishResult(
             success=False,
             platform=self.platform,
@@ -127,7 +127,9 @@ class MetaFacebookPublisher(_BaseSocialAdapter):
         token = str(getattr(settings, "meta_access_token", "") or "").strip()
         page_id = str(getattr(settings, "meta_page_id", "") or "").strip()
         tags_str = " ".join(
-            t if str(t).startswith("#") else f"#{t}" for t in meta.get("hashtags", []) if str(t).strip()
+            t if str(t).startswith("#") else f"#{t}"
+            for t in meta.get("hashtags", [])
+            if str(t).strip()
         )
         description = f"{meta.get('caption', '')}\n\n{tags_str}".strip()
         video_path_str = str(getattr(output, "path", "") or "")
@@ -136,10 +138,18 @@ class MetaFacebookPublisher(_BaseSocialAdapter):
         try:
             with httpx.Client(timeout=60.0) as client:
                 endpoint = f"{_META_GRAPH_BASE}/{page_id}/video_reels"
-                data = {"access_token": token, "description": description, "title": meta.get("title", "")}
+                data = {
+                    "access_token": token,
+                    "description": description,
+                    "title": meta.get("title", ""),
+                }
                 if video_path_str and Path(video_path_str).is_file():
                     with Path(video_path_str).open("rb") as fh:
-                        resp = client.post(endpoint, data=data, files={"source": (Path(video_path_str).name, fh, "video/mp4")})
+                        resp = client.post(
+                            endpoint,
+                            data=data,
+                            files={"source": (Path(video_path_str).name, fh, "video/mp4")},
+                        )
                 elif video_url:
                     data["file_url"] = video_url
                     resp = client.post(endpoint, data=data)
@@ -156,7 +166,9 @@ class MetaFacebookPublisher(_BaseSocialAdapter):
                     success=True,
                     platform=self.platform,
                     post_id=post_id,
-                    post_url=f"https://www.facebook.com/{post_id}" if post_id else self.base_preview_url,
+                    post_url=f"https://www.facebook.com/{post_id}"
+                    if post_id
+                    else self.base_preview_url,
                     raw={"mode": "graph_api", **payload},
                 )
         except Exception as exc:
@@ -184,7 +196,9 @@ class MetaInstagramPublisher(_BaseSocialAdapter):
         token = str(getattr(settings, "meta_access_token", "") or "").strip()
         ig_id = str(getattr(settings, "instagram_business_id", "") or "").strip()
         tags_str = " ".join(
-            t if str(t).startswith("#") else f"#{t}" for t in meta.get("hashtags", []) if str(t).strip()
+            t if str(t).startswith("#") else f"#{t}"
+            for t in meta.get("hashtags", [])
+            if str(t).strip()
         )
         caption = f"{meta.get('caption', '')}\n\n{tags_str}".strip()
         video_url = str(meta.get("video_url") or "")
@@ -231,7 +245,9 @@ class MetaInstagramPublisher(_BaseSocialAdapter):
                         return PublishResult(
                             success=False,
                             platform=self.platform,
-                            error=f"Instagram media container failed with status_code={status_code}",
+                            error=(
+                                f"Instagram media container failed with status_code={status_code}"
+                            ),
                             raw={"creation_id": creation_id, **status_payload},
                         )
                     if attempt < max_attempts - 1:
@@ -300,7 +316,7 @@ class XPublisher(_BaseSocialAdapter):
 
     @staticmethod
     def prepare_x_clip(src_path: Path, out_path: Path, max_seconds: float = 59.5) -> Path:
-        """Probe video duration via ffprobe and trim to max_seconds only if duration > max_seconds."""
+        """Probe duration via ffprobe and trim to max_seconds only if duration > max_seconds."""
         src = Path(src_path)
         dst = Path(out_path)
         if not src.is_file():
