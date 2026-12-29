@@ -28,9 +28,13 @@ from app.services.flow_prompt_studio import (
     update_daily_autoprep_config,
 )
 from app.services.flow_topic_brain import (
-    FlowTopicCandidate,
-    discover_flow_topics,
     list_flow_archetypes,
+    propose_and_evaluate_custom_idea,
+    research_and_evaluate_flow_topics,
+)
+from app.services.flow_topic_evaluator import (
+    EvaluatedTopicCandidate,
+    TopicEvaluationUnavailableError,
 )
 from app.services.scheduler import sync_daily_flow_prep_job
 
@@ -45,7 +49,7 @@ class FlowSeriesGenerateRequest(BaseModel):
     archetype: str | None = None
     schedule_slot: ScheduleSlot = "adhoc"
     target_date: str | None = None
-    topic_candidate: FlowTopicCandidate | None = None
+    topic_candidate: EvaluatedTopicCandidate | None = None
 
 
 class FlowSceneProgressRequest(BaseModel):
@@ -58,7 +62,13 @@ class FlowTopicDiscoverRequest(BaseModel):
     format_mode: FormatMode = "short_3d"
     keyword: str = Field(default="", max_length=120)
     limit: int = Field(default=6, ge=1, le=12)
-    use_ai: bool = False
+
+
+class FlowCustomTopicEvaluateRequest(BaseModel):
+    title: str = Field(min_length=3, max_length=220)
+    market_region: MarketRegion = "US"
+    format_mode: FormatMode = "short_3d"
+    notes: str = Field(default="", max_length=500)
 
 
 class FlowAutoprepUpdateRequest(BaseModel):
@@ -122,22 +132,43 @@ def create_flow_series_pack(payload: FlowSeriesGenerateRequest) -> FlowSeriesPac
 
 @router.post("/topics/discover")
 def discover_topics_endpoint(payload: FlowTopicDiscoverRequest) -> dict[str, Any]:
-    """Discover diverse, non-repeating, brand-safe Flow 3D topic candidates."""
+    """Run live multi-source research + Independent AI Critic Judge evaluation."""
     existing_packs = ensure_default_packs()
     used_titles = [p.title for p in existing_packs]
-    candidates = discover_flow_topics(
+    report = research_and_evaluate_flow_topics(
         market_region=payload.market_region,
         archetype=payload.archetype or None,
         format_mode=payload.format_mode,
         keyword=payload.keyword,
         limit=payload.limit,
-        use_ai=payload.use_ai,
         used_titles=used_titles,
     )
-    return {
-        "archetypes": [a.model_dump() for a in list_flow_archetypes()],
-        "candidates": [c.model_dump() for c in candidates],
-    }
+    data = report.model_dump()
+    data["candidates"] = data["approved_candidates"]
+    return data
+
+
+@router.post(
+    "/topics/evaluate-custom",
+    response_model=EvaluatedTopicCandidate,
+    dependencies=[Depends(require_api_key)],
+)
+def evaluate_custom_topic_endpoint(
+    payload: FlowCustomTopicEvaluateRequest,
+) -> EvaluatedTopicCandidate:
+    """Audit a user-submitted topic idea via the Independent AI Critic Judge."""
+    existing_packs = ensure_default_packs()
+    used_titles = [p.title for p in existing_packs]
+    try:
+        return propose_and_evaluate_custom_idea(
+            title=payload.title,
+            market_region=payload.market_region,
+            format_mode=payload.format_mode,
+            notes=payload.notes,
+            used_titles=used_titles,
+        )
+    except TopicEvaluationUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 @router.get("/autoprep")
@@ -173,6 +204,7 @@ def trigger_daily_flow_prep(payload: FlowRunDailyRequest) -> dict[str, Any]:
     return {
         "created": res["created"],
         "reason": res["reason"],
+        "detail": res.get("detail", ""),
         "today_date": res["today_date"],
         "pack": pack.model_dump() if pack is not None else None,
     }
