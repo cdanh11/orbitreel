@@ -6,20 +6,29 @@ import json
 import os
 import threading
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field
 
 from app.ai.gemini import GeminiError, collect_api_keys, generate_structured
 from app.core.config import get_settings
+from app.services.flow_topic_brain import (
+    FlowTopicCandidate,
+    build_blueprint_from_topic,
+    discover_flow_topics,
+)
 
 MarketRegion = Literal["US", "JP"]
 FormatMode = Literal["short_3d", "hybrid_longform"]
 FlowActionType = Literal["veo_i2v", "veo_extend_chain", "local_sim_cutaway"]
+ScheduleSlot = Literal["daily_50cr", "weekend_longform", "adhoc"]
+ChannelRotation = Literal["alternate", "US", "JP"]
 
 _STORE_LOCK = threading.Lock()
+_CONFIG_LOCK = threading.Lock()
 _DEFAULT_VEO_CREDIT_COST = 10
 _MONTHLY_RESERVE_LIMIT = 1000
 
@@ -94,11 +103,27 @@ class FlowSeriesPack(BaseModel):
     flow_clip_count: int
     contains_synthetic_media: bool = True
     generation_source: Literal["curated_template", "gemini"] = "curated_template"
+    schedule_slot: ScheduleSlot = "adhoc"
+    target_date: str = ""
+    archetype: str = "what_if_physics"
+    topic_score: int = 88
+    sequel_hook: str = ""
     created_at: str
     character_anchor: FlowCharacterAnchor
     location_anchors: list[FlowLocationAnchor]
     usage_guide: list[FlowUsageStep]
     scenes: list[FlowScenePrompt]
+
+
+class FlowDailyAutoprepConfig(BaseModel):
+    daily_autoprep_enabled: bool = True
+    daily_prep_hour: int = Field(default=8, ge=0, le=23)
+    daily_prep_minute: int = Field(default=30, ge=0, le=59)
+    channel_rotation: ChannelRotation = "alternate"
+    preferred_archetype: str = ""
+    use_ai_discovery: bool = False
+    last_daily_prep_date: str | None = None
+    last_daily_region: MarketRegion | None = None
 
 
 class _GeminiSceneDraft(BaseModel):
@@ -1008,8 +1033,9 @@ def _build_scene_list(
     format_mode: FormatMode,
     aspect_ratio: Literal["9:16", "16:9"],
 ) -> list[FlowScenePrompt]:
-    char: FlowCharacterAnchor = blueprint["character"]
-    locs: dict[str, FlowLocationAnchor] = {loc.id: loc for loc in blueprint["locations"]}
+    char = FlowCharacterAnchor.model_validate(blueprint["character"])
+    loc_list = [FlowLocationAnchor.model_validate(loc) for loc in blueprint["locations"]]
+    locs: dict[str, FlowLocationAnchor] = {loc.id: loc for loc in loc_list}
     raw_beats: list[dict[str, Any]] = list(blueprint["beats"])
     if format_mode == "hybrid_longform":
         raw_beats.extend(blueprint.get("longform_extra_beats", []))
@@ -1267,6 +1293,66 @@ def _pick_blueprint(
     return chosen, ep_num
 
 
+def _default_config_path() -> Path:
+    return get_settings().data_dir / "flow_studio_config.json"
+
+
+def _vn_now() -> datetime:
+    try:
+        return datetime.now(ZoneInfo("Asia/Ho_Chi_Minh"))
+    except Exception:
+        return datetime.now(timezone(timedelta(hours=7)))
+
+
+def _vn_today_str() -> str:
+    return _vn_now().strftime("%Y-%m-%d")
+
+
+def _vn_month_str() -> str:
+    return _vn_now().strftime("%Y-%m")
+
+
+def get_daily_autoprep_config(config_path: Path | None = None) -> FlowDailyAutoprepConfig:
+    path = config_path or _default_config_path()
+    with _CONFIG_LOCK:
+        if not path.exists():
+            return FlowDailyAutoprepConfig()
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            return FlowDailyAutoprepConfig.model_validate(raw)
+        except Exception:
+            return FlowDailyAutoprepConfig()
+
+
+def _save_config_unlocked(path: Path, cfg: FlowDailyAutoprepConfig) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_suffix(".json.tmp")
+    payload = json.dumps(cfg.model_dump(), ensure_ascii=False, indent=2)
+    tmp_path.write_text(payload, encoding="utf-8")
+    os.replace(tmp_path, path)
+
+
+def update_daily_autoprep_config(
+    updates: dict[str, Any],
+    config_path: Path | None = None,
+) -> FlowDailyAutoprepConfig:
+    path = config_path or _default_config_path()
+    with _CONFIG_LOCK:
+        if path.exists():
+            try:
+                current = FlowDailyAutoprepConfig.model_validate(
+                    json.loads(path.read_text(encoding="utf-8"))
+                )
+            except Exception:
+                current = FlowDailyAutoprepConfig()
+        else:
+            current = FlowDailyAutoprepConfig()
+        merged = {**current.model_dump(), **{k: v for k, v in updates.items() if v is not None}}
+        updated = FlowDailyAutoprepConfig.model_validate(merged)
+        _save_config_unlocked(path, updated)
+        return updated
+
+
 def _create_pack_from_blueprint(
     blueprint: dict[str, Any],
     *,
@@ -1274,6 +1360,8 @@ def _create_pack_from_blueprint(
     format_mode: FormatMode,
     episode_number: int,
     generation_source: Literal["curated_template", "gemini"],
+    schedule_slot: ScheduleSlot = "adhoc",
+    target_date: str = "",
 ) -> FlowSeriesPack:
     channel_meta = _CHANNEL_BY_REGION[market_region]
     aspect_ratio: Literal["9:16", "16:9"] = "16:9" if format_mode == "hybrid_longform" else "9:16"
@@ -1282,6 +1370,8 @@ def _create_pack_from_blueprint(
     flow_clip_count = sum(1 for s in scenes if s.credit_cost > 0)
     week_label = _current_week_label()
     pack_id = f"flow_{market_region.lower()}_{week_label.lower()}_{uuid.uuid4().hex[:6]}"
+    char = FlowCharacterAnchor.model_validate(blueprint["character"])
+    locs = [FlowLocationAnchor.model_validate(loc) for loc in blueprint["locations"]]
 
     return FlowSeriesPack(
         id=pack_id,
@@ -1299,9 +1389,14 @@ def _create_pack_from_blueprint(
         flow_clip_count=flow_clip_count,
         contains_synthetic_media=True,
         generation_source=generation_source,
+        schedule_slot=schedule_slot,
+        target_date=target_date or _vn_today_str(),
+        archetype=str(blueprint.get("archetype") or "what_if_physics"),
+        topic_score=int(blueprint.get("topic_score") or 88),
+        sequel_hook=str(blueprint.get("sequel_hook") or ""),
         created_at=datetime.now(UTC).isoformat(),
-        character_anchor=blueprint["character"],
-        location_anchors=blueprint["locations"],
+        character_anchor=char,
+        location_anchors=locs,
         usage_guide=DEFAULT_USAGE_GUIDE,
         scenes=scenes,
     )
@@ -1360,28 +1455,59 @@ def generate_weekly_series_pack(
     format_mode: FormatMode = "short_3d",
     theme_hint: str = "",
     use_ai: bool = False,
+    archetype: str | None = None,
+    schedule_slot: ScheduleSlot = "adhoc",
+    target_date: str | None = None,
+    topic_candidate: FlowTopicCandidate | None = None,
     store_path: Path | None = None,
 ) -> FlowSeriesPack:
     """Generate a new weekly Flow series pack with anti-repetition rotation and continuity."""
     path = store_path or _default_store_path()
     with _STORE_LOCK:
         packs = _load_packs_unlocked(path)
-        blueprint, episode_number = _pick_blueprint(market_region, packs)
+        source: Literal["curated_template", "gemini"] = "curated_template"
         aspect_ratio: Literal["9:16", "16:9"] = (
             "16:9" if format_mode == "hybrid_longform" else "9:16"
         )
-        source: Literal["curated_template", "gemini"] = "curated_template"
-        if use_ai:
-            blueprint, source = _try_gemini_override(
-                blueprint,
+
+        if topic_candidate is not None:
+            blueprint = build_blueprint_from_topic(topic_candidate)
+            same_slug = sum(1 for p in packs if p.series_slug == blueprint["series_slug"])
+            episode_number = same_slug + 1
+            if topic_candidate.source == "gemini_scout":
+                source = "gemini"
+        elif archetype:
+            discovered = discover_flow_topics(
                 market_region=market_region,
+                archetype=archetype,
                 format_mode=format_mode,
-                aspect_ratio=aspect_ratio,
-                theme_hint=theme_hint.strip(),
+                keyword=theme_hint.strip(),
+                limit=3,
+                use_ai=use_ai,
+                used_titles=[p.title for p in packs],
             )
-        elif theme_hint.strip():
-            blueprint = dict(blueprint)
-            blueprint["title"] = f"{blueprint['title']} · {theme_hint.strip()}"
+            if discovered:
+                chosen_topic = discovered[0]
+                blueprint = build_blueprint_from_topic(chosen_topic)
+                same_slug = sum(1 for p in packs if p.series_slug == blueprint["series_slug"])
+                episode_number = same_slug + 1
+                if chosen_topic.source == "gemini_scout":
+                    source = "gemini"
+            else:
+                blueprint, episode_number = _pick_blueprint(market_region, packs)
+        else:
+            blueprint, episode_number = _pick_blueprint(market_region, packs)
+            if use_ai:
+                blueprint, source = _try_gemini_override(
+                    blueprint,
+                    market_region=market_region,
+                    format_mode=format_mode,
+                    aspect_ratio=aspect_ratio,
+                    theme_hint=theme_hint.strip(),
+                )
+            elif theme_hint.strip():
+                blueprint = dict(blueprint)
+                blueprint["title"] = f"{blueprint['title']} · {theme_hint.strip()}"
 
         new_pack = _create_pack_from_blueprint(
             blueprint,
@@ -1389,10 +1515,101 @@ def generate_weekly_series_pack(
             format_mode=format_mode,
             episode_number=episode_number,
             generation_source=source,
+            schedule_slot=schedule_slot,
+            target_date=target_date or _vn_today_str(),
         )
         updated = [new_pack, *packs]
         _save_packs_unlocked(path, updated)
         return new_pack
+
+
+def run_daily_50cr_prep(
+    *,
+    force: bool = False,
+    store_path: Path | None = None,
+    config_path: Path | None = None,
+    notify: bool = True,
+) -> dict[str, Any]:
+    """Prepare today's 50-credit Flow Short pack (max 1/day unless forced)."""
+    today_str = _vn_today_str()
+    cfg = get_daily_autoprep_config(config_path=config_path)
+    path = store_path or _default_store_path()
+
+    with _STORE_LOCK:
+        packs = _load_packs_unlocked(path)
+
+    existing_today = next(
+        (
+            p
+            for p in packs
+            if p.schedule_slot == "daily_50cr" and p.target_date == today_str
+        ),
+        None,
+    )
+    if existing_today is not None and not force:
+        return {
+            "created": False,
+            "reason": "already_prepared_today",
+            "today_date": today_str,
+            "pack": existing_today,
+        }
+
+    if cfg.channel_rotation in ("US", "JP"):
+        region: MarketRegion = cfg.channel_rotation
+    else:
+        region = "JP" if cfg.last_daily_region == "US" else "US"
+
+    used_titles = [p.title for p in packs]
+    candidates = discover_flow_topics(
+        market_region=region,
+        archetype=cfg.preferred_archetype or None,
+        format_mode="short_3d",
+        limit=3,
+        use_ai=cfg.use_ai_discovery,
+        used_titles=used_titles,
+    )
+    chosen = candidates[0] if candidates else None
+    new_pack = generate_weekly_series_pack(
+        market_region=region,
+        format_mode="short_3d",
+        use_ai=cfg.use_ai_discovery,
+        schedule_slot="daily_50cr",
+        target_date=today_str,
+        topic_candidate=chosen,
+        store_path=store_path,
+    )
+
+    update_daily_autoprep_config(
+        {"last_daily_prep_date": today_str, "last_daily_region": region},
+        config_path=config_path,
+    )
+
+    if notify:
+        try:
+            from app.core.db import SessionLocal
+            from app.services.alerts import raise_alert
+
+            with SessionLocal() as session:
+                raise_alert(
+                    session,
+                    severity="info",
+                    category="flow_daily_50cr",
+                    title=f"Đã chuẩn bị gói 50 credit Flow hôm nay ({region})",
+                    detail=(
+                        f"Chủ đề: {new_pack.title} · Mở /flow-studio để copy-paste 5 cảnh "
+                        f"({new_pack.credit_estimate} cr) trước khi credit ngày reset."
+                    ),
+                    send_webhook=True,
+                )
+        except Exception:
+            pass
+
+    return {
+        "created": True,
+        "reason": "generated",
+        "today_date": today_str,
+        "pack": new_pack,
+    }
 
 
 def toggle_scene_completed(
@@ -1437,13 +1654,39 @@ def delete_series_pack(pack_id: str, store_path: Path | None = None) -> bool:
 
 
 def get_credit_budget_summary(packs: list[FlowSeriesPack]) -> dict[str, Any]:
-    """Summarize planned and completed Flow credits vs daily/monthly allowances."""
+    """Summarize planned and completed Flow credits across Daily 50-cr and Monthly 1,000-cr."""
     settings = get_settings()
+    today_str = _vn_today_str()
+    month_str = _vn_month_str()
     planned = sum(p.credit_estimate for p in packs)
     completed = sum(
         sum(sc.credit_cost for sc in p.scenes if sc.completed)
         for p in packs
     )
+
+    today_pack = next(
+        (p for p in packs if p.schedule_slot == "daily_50cr" and p.target_date == today_str),
+        None,
+    )
+    today_planned = today_pack.credit_estimate if today_pack else 0
+    today_completed = (
+        sum(sc.credit_cost for sc in today_pack.scenes if sc.completed)
+        if today_pack
+        else 0
+    )
+
+    longform_packs = [
+        p
+        for p in packs
+        if (p.schedule_slot == "weekend_longform" or p.format_mode == "hybrid_longform")
+        and (not p.target_date or p.target_date.startswith(month_str))
+    ]
+    month_lf_planned = sum(p.credit_estimate for p in longform_packs)
+    month_lf_completed = sum(
+        sum(sc.credit_cost for sc in p.scenes if sc.completed)
+        for p in longform_packs
+    )
+
     return {
         "daily_limit": int(getattr(settings, "flow_daily_credit_limit", 50)),
         "monthly_reserve_limit": _MONTHLY_RESERVE_LIMIT,
@@ -1451,4 +1694,18 @@ def get_credit_budget_summary(packs: list[FlowSeriesPack]) -> dict[str, Any]:
         "planned_credits_this_week": planned,
         "completed_credits_this_week": completed,
         "active_packs_count": len(packs),
+        "today_date": today_str,
+        "today_daily_pack_id": today_pack.id if today_pack else None,
+        "today_daily_region": today_pack.market_region if today_pack else None,
+        "today_daily_planned_credits": today_planned,
+        "today_daily_completed_credits": today_completed,
+        "today_daily_done": bool(
+            today_pack is not None
+            and today_pack.scenes
+            and all(sc.completed for sc in today_pack.scenes)
+        ),
+        "month_label": month_str,
+        "month_longform_planned_credits": month_lf_planned,
+        "month_longform_completed_credits": month_lf_completed,
+        "month_longform_packs_count": len(longform_packs),
     }
