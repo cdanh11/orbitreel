@@ -2,13 +2,8 @@
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
 from types import SimpleNamespace
 
-from PIL import Image
-
-from app.core.config import get_settings
 from app.models import AutomationKind, ProductionProject
 from app.providers import explainer_catalog, youtube_radar
 from app.services import studio
