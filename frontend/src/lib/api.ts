@@ -1629,6 +1629,12 @@ export interface LiveTrackerSummary {
   connected_channels: number
 }
 
+export interface LiveTrackerGeoItem {
+  country: string
+  views: number
+  share_pct: number
+}
+
 export interface LiveTrackerChannel {
   channel_id: number
   name: string
@@ -1642,6 +1648,8 @@ export interface LiveTrackerChannel {
   avg_views_per_video: number
   top_video_title: string
   top_video_views: number
+  top_geographies?: LiveTrackerGeoItem[]
+  target_market_share_pct?: number
 }
 
 export interface LiveTrackerVideo {
@@ -1743,5 +1751,44 @@ export const toggleAutopilot12h = (enabled: boolean) =>
 export const triggerAutopilot12hNow = () =>
   api<{ started: boolean; message: string }>('/automation/autopilot-12h/run-now', {
     method: 'POST',
+  })
+
+export interface DistributionPlatformCounts {
+  queued: number
+  scheduled: number
+  published: number
+}
+
+export interface DistributionQueueItem {
+  id: string
+  platform: string
+  content_kind: string
+  title: string
+  status: string
+  scheduled_at: string | null
+  video_path: string
+  copy_preview: string
+  remote_url: string | null
+  created_at: string
+}
+
+export interface DistributionQueueResponse {
+  platform_counts: Record<string, DistributionPlatformCounts>
+  queue_items: DistributionQueueItem[]
+  offers_summary: {
+    total_offers: number
+    active_offers: number
+    total_clicks: number
+  }
+  monetization_auto_inject: boolean
+}
+
+export const getDistributionQueue = () => api<DistributionQueueResponse>('/distribution/queue')
+
+export const toggleCommerceAutoInject = (enabled: boolean) =>
+  api<{ monetization_auto_inject: boolean }>('/distribution/commerce-settings', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ monetization_auto_inject: enabled }),
   })
 
