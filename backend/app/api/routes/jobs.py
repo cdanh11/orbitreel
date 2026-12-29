@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.db import get_session
+from app.core.security import require_api_key
 from app.models import Channel, Clip, Job, JobMode, JobStatus, Output, OutputStatus
 from app.render.thread import enqueue_job, get_queue_size, start_worker
 
@@ -101,7 +102,7 @@ def list_jobs(
     return [JobOut.model_validate(j) for j in rows]
 
 
-@router.post("", response_model=JobOut, status_code=201)
+@router.post("", response_model=JobOut, status_code=201, dependencies=[Depends(require_api_key)])
 def create_job(payload: JobCreate, session: Session = Depends(get_session)) -> JobOut:
     channel = session.get(Channel, payload.channel_id)
     if channel is None:
@@ -155,7 +156,7 @@ class QuickStartResult(BaseModel):
     skipped: list[dict[str, str]]
 
 
-@router.post("/quick-start", response_model=QuickStartResult, status_code=201)
+@router.post("/quick-start", response_model=QuickStartResult, status_code=201, dependencies=[Depends(require_api_key)])
 def quick_start(
     payload: QuickStartRequest, session: Session = Depends(get_session)
 ) -> QuickStartResult:
@@ -221,7 +222,7 @@ def list_job_outputs(job_id: int, session: Session = Depends(get_session)) -> li
     return [OutputOut.model_validate(o) for o in outputs]
 
 
-@router.post("/{job_id}/retry", response_model=JobOut)
+@router.post("/{job_id}/retry", response_model=JobOut, dependencies=[Depends(require_api_key)])
 def retry_job(job_id: int, session: Session = Depends(get_session)) -> JobOut:
     job = session.get(Job, job_id)
     if job is None:
@@ -266,7 +267,7 @@ def retry_job(job_id: int, session: Session = Depends(get_session)) -> JobOut:
     return JobOut.model_validate(job)
 
 
-@router.delete("/{job_id}", status_code=204)
+@router.delete("/{job_id}", status_code=204, dependencies=[Depends(require_api_key)])
 def delete_job(job_id: int, session: Session = Depends(get_session)) -> None:
     job = session.get(Job, job_id)
     if job is None:
@@ -280,7 +281,7 @@ def queue_status() -> QueueStatusOut:
     return QueueStatusOut(pending=get_queue_size(), worker_alive=True)
 
 
-@router.patch("/{job_id}", response_model=JobOut)
+@router.patch("/{job_id}", response_model=JobOut, dependencies=[Depends(require_api_key)])
 def update_job(job_id: int, payload: JobUpdate, session: Session = Depends(get_session)) -> JobOut:
     job = session.get(Job, job_id)
     if job is None:
@@ -308,7 +309,7 @@ def update_job(job_id: int, payload: JobUpdate, session: Session = Depends(get_s
     return JobOut.model_validate(job)
 
 
-@router.post("/{job_id}/upload-video", response_model=JobOut)
+@router.post("/{job_id}/upload-video", response_model=JobOut, dependencies=[Depends(require_api_key)])
 async def upload_video(
     job_id: int, file: Annotated[UploadFile, File()], session: Session = Depends(get_session)
 ) -> JobOut:
@@ -326,9 +327,23 @@ async def upload_video(
     if ext.lower() not in (".mp4", ".mov", ".mkv", ".webm"):
         raise HTTPException(status_code=422, detail="Định dạng video không hỗ trợ")
 
+    settings = get_settings()
+    max_bytes = settings.max_upload_mb * 1024 * 1024
     dest = UPLOAD_DIR / f"job_{job_id}_{uuid.uuid4().hex[:8]}{ext}"
-    with dest.open("wb") as f:
-        shutil.copyfileobj(file.file, f)
+    total_bytes = 0
+    try:
+        with dest.open("wb") as f:
+            while chunk := await file.read(1024 * 1024):
+                total_bytes += len(chunk)
+                if total_bytes > max_bytes:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"File vượt quá giới hạn {settings.max_upload_mb} MB",
+                    )
+                f.write(chunk)
+    except HTTPException:
+        dest.unlink(missing_ok=True)
+        raise
 
     job.own_video_path = str(dest)
     session.commit()
@@ -336,7 +351,7 @@ async def upload_video(
     return JobOut.model_validate(job)
 
 
-@router.post("/{job_id}/pick-output", response_model=OutputOut)
+@router.post("/{job_id}/pick-output", response_model=OutputOut, dependencies=[Depends(require_api_key)])
 def pick_output(
     job_id: int, payload: PickOutputRequest, session: Session = Depends(get_session)
 ) -> OutputOut:
@@ -359,7 +374,7 @@ def pick_output(
     return OutputOut.model_validate(output)
 
 
-@router.post("/{job_id}/delete-unpicked", status_code=204)
+@router.post("/{job_id}/delete-unpicked", status_code=204, dependencies=[Depends(require_api_key)])
 def delete_unpicked_outputs(job_id: int, session: Session = Depends(get_session)) -> None:
     job = session.get(Job, job_id)
     if job is None:
