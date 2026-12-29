@@ -53,3 +53,7 @@ extend-immutable-calls = ["fastapi.Depends"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "network: tests that require external network access",
+    "windows: tests specific to Windows",
+]
