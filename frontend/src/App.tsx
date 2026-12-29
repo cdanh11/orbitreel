@@ -7,6 +7,7 @@ import {
   IconEye,
   IconEyeOff,
   IconFilm,
+  IconLayers,
   IconMessage,
   IconRadar,
   IconSearch,
@@ -18,6 +19,7 @@ import { Badge, Kbd, type BadgeTone } from './components/ui'
 import { getAdminSummary, getMcnOverview, type AdminSummary, type McnFleetChannel } from './lib/api'
 import { AutomationPage } from './pages/AutomationPage'
 import { CommentsPage } from './pages/CommentsPage'
+import { FlowStudioPage } from './pages/FlowStudioPage'
 import { OutputsPage } from './pages/OutputsPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { StudioPage } from './pages/StudioPage'
@@ -57,6 +59,11 @@ const GROUPS: NavGroupConfig[] = [
         icon: <IconSparkles size={16} />,
         badgeKey: 'pending_review_count',
         badgeTone: 'amber',
+      },
+      {
+        to: '/flow-studio',
+        label: 'Kịch bản Flow Tuần',
+        icon: <IconLayers size={16} />,
       },
       {
         to: '/automation',
@@ -251,7 +258,7 @@ export default function App() {
         </nav>
 
         <div className="flex h-11 items-center justify-between border-t border-edge px-3.5 font-mono text-[10px] text-ink-mute">
-          <span>6-Page Cockpit</span>
+          <span>7-Page Cockpit</span>
           <span className="flex items-center gap-1.5 text-ink-dim">
             <span className={`size-1.5 rounded-full ${apiLive ? 'bg-pos' : 'bg-neg'}`} />
             <span>API Live :8000</span>
@@ -264,6 +271,7 @@ export default function App() {
           <Route path="/" element={<TrackerPage />} />
           <Route path="/tracker" element={<TrackerPage />} />
           <Route path="/studio" element={<StudioPage />} />
+          <Route path="/flow-studio" element={<FlowStudioPage />} />
           <Route path="/automation" element={<AutomationPage />} />
           <Route path="/outputs" element={<OutputsPage />} />
           <Route path="/comments" element={<CommentsPage />} />
