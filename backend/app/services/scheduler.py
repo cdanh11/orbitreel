@@ -59,6 +59,7 @@ def start_scheduler() -> None:
     _add_daily_maintenance_job()
     _add_youtube_comments_sync_job()
     _add_weekly_evolution_job()
+    _add_daily_flow_50cr_prep_job()
 
 
 def _add_archival_job() -> None:
@@ -464,6 +465,61 @@ def _run_weekly_evolution_job() -> None:
         logger.exception("Weekly storybook evolution failed: %s", exc)
     finally:
         session.close()
+
+
+def _add_daily_flow_50cr_prep_job() -> None:
+    if not _scheduler:
+        return
+    try:
+        from app.services.flow_prompt_studio import get_daily_autoprep_config
+
+        cfg = get_daily_autoprep_config()
+        if not cfg.daily_autoprep_enabled:
+            if _scheduler.get_job("system_daily_flow_50cr_prep"):
+                _scheduler.remove_job("system_daily_flow_50cr_prep")
+            return
+        trigger = CronTrigger(
+            hour=cfg.daily_prep_hour,
+            minute=cfg.daily_prep_minute,
+            timezone="Asia/Ho_Chi_Minh",
+        )
+        _scheduler.add_job(
+            _run_daily_flow_50cr_prep_job,
+            trigger=trigger,
+            id="system_daily_flow_50cr_prep",
+            replace_existing=True,
+            max_instances=1,
+        )
+        logger.info(
+            "Added daily Flow 50-credit prep job (%02d:%02d Asia/Ho_Chi_Minh)",
+            cfg.daily_prep_hour,
+            cfg.daily_prep_minute,
+        )
+    except Exception as exc:
+        logger.error("Failed to add daily Flow 50-credit prep job: %s", exc)
+
+
+def sync_daily_flow_prep_job() -> None:
+    """Re-register or remove the daily Flow 50-credit prep job after config changes."""
+    _add_daily_flow_50cr_prep_job()
+
+
+def _run_daily_flow_50cr_prep_job() -> None:
+    """Chuẩn bị sẵn gói prompt 50 credit hôm nay trên /flow-studio (không auto-upload)."""
+    from app.services.flow_prompt_studio import get_daily_autoprep_config, run_daily_50cr_prep
+
+    try:
+        cfg = get_daily_autoprep_config()
+        if not cfg.daily_autoprep_enabled:
+            return
+        res = run_daily_50cr_prep(force=False, notify=True)
+        logger.info(
+            "Daily Flow 50-credit prep finished: created=%s reason=%s",
+            res.get("created"),
+            res.get("reason"),
+        )
+    except Exception as exc:
+        logger.exception("Daily Flow 50-credit prep failed: %s", exc)
 
 
 @contextmanager
