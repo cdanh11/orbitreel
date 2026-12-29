@@ -24,6 +24,7 @@ from app.api.routes.projects import (
 )
 from app.core.config import get_settings
 from app.core.db import get_session
+from app.core.security import require_api_key
 from app.models import (
     ApprovalMode,
     AutomationKind,
@@ -301,7 +302,7 @@ def get_daily_digest(session: Session = Depends(get_session)) -> dict[str, Any]:
     return data
 
 
-@router.post("/digest/notify")
+@router.post("/digest/notify", dependencies=[Depends(require_api_key)])
 def notify_daily_digest(session: Session = Depends(get_session)) -> dict[str, Any]:
     data = build_daily_digest(session)
     return send_webhook_notification(data, session=session)
@@ -313,7 +314,7 @@ def list_rules(session: Session = Depends(get_session)) -> list[AutomationRuleOu
     return [_to_rule_out(r, session) for r in rows]
 
 
-@router.post("/rules", response_model=AutomationRuleOut, status_code=201)
+@router.post("/rules", response_model=AutomationRuleOut, status_code=201, dependencies=[Depends(require_api_key)])
 def create_rule(
     payload: AutomationRuleCreate,
     session: Session = Depends(get_session),
@@ -353,7 +354,7 @@ def create_rule(
     return _to_rule_out(rule, session)
 
 
-@router.patch("/rules/{rule_id}", response_model=AutomationRuleOut)
+@router.patch("/rules/{rule_id}", response_model=AutomationRuleOut, dependencies=[Depends(require_api_key)])
 def update_rule(
     rule_id: int,
     payload: AutomationRuleUpdate,
@@ -389,7 +390,7 @@ def update_rule(
     return _to_rule_out(rule, session)
 
 
-@router.delete("/rules/{rule_id}", status_code=204)
+@router.delete("/rules/{rule_id}", status_code=204, dependencies=[Depends(require_api_key)])
 def delete_rule(rule_id: int, session: Session = Depends(get_session)) -> None:
     rule = session.get(AutomationRule, rule_id)
     if rule is None:
@@ -399,7 +400,7 @@ def delete_rule(rule_id: int, session: Session = Depends(get_session)) -> None:
     session.commit()
 
 
-@router.post("/rules/{rule_id}/run-now")
+@router.post("/rules/{rule_id}/run-now", dependencies=[Depends(require_api_key)])
 def run_rule_now(rule_id: int, session: Session = Depends(get_session)) -> dict[str, Any]:
     rule = session.get(AutomationRule, rule_id)
     if rule is None:
@@ -431,7 +432,7 @@ def list_trends(
     return [TrendTopicOut.model_validate(t) for t in rows]
 
 
-@router.post("/trends/discover", response_model=DiscoverTrendsResponse)
+@router.post("/trends/discover", response_model=DiscoverTrendsResponse, dependencies=[Depends(require_api_key)])
 def discover_trends(
     payload: DiscoverTrendsRequest | None = None,
     session: Session = Depends(get_session),
@@ -457,7 +458,7 @@ def discover_trends(
     )
 
 
-@router.post("/trends/{trend_id}/produce", response_model=ProjectOut, status_code=201)
+@router.post("/trends/{trend_id}/produce", response_model=ProjectOut, status_code=201, dependencies=[Depends(require_api_key)])
 def produce_trend_video(
     trend_id: int,
     payload: ProduceTrendRequest | None = None,
@@ -509,7 +510,7 @@ def produce_trend_video(
     return _to_project_out(project, session)
 
 
-@router.post("/trends/{trend_id}/dismiss", response_model=TrendTopicOut)
+@router.post("/trends/{trend_id}/dismiss", response_model=TrendTopicOut, dependencies=[Depends(require_api_key)])
 def dismiss_trend(trend_id: int, session: Session = Depends(get_session)) -> TrendTopicOut:
     topic = session.get(TrendTopic, trend_id)
     if topic is None:
@@ -534,7 +535,7 @@ def list_product_queue(
     return [_to_queue_out(item, session) for item in rows]
 
 
-@router.post("/product-queue", response_model=ProductQueueItemOut, status_code=201)
+@router.post("/product-queue", response_model=ProductQueueItemOut, status_code=201, dependencies=[Depends(require_api_key)])
 async def add_product_queue_item(
     channel_id: Annotated[int | None, Form()] = None,
     product_name: Annotated[str, Form()] = "",
@@ -575,16 +576,30 @@ async def add_product_queue_item(
 
     if upload_list:
         settings = get_settings()
+        max_bytes = settings.max_upload_mb * 1024 * 1024
         base_assets = Path(getattr(settings, "project_assets_dir", settings.cache_dir / "projects"))
         queue_dir = base_assets / "queue" / str(item.id)
         queue_dir.mkdir(parents=True, exist_ok=True)
         saved_paths: list[str] = []
-        for idx, up in enumerate(upload_list):
-            ext = Path(up.filename or "image.jpg").suffix.lower() or ".jpg"
-            dest = queue_dir / f"item_{idx}_{uuid.uuid4().hex[:6]}{ext}"
-            with dest.open("wb") as fp:
-                shutil.copyfileobj(up.file, fp)
-            saved_paths.append(str(dest))
+        try:
+            for idx, up in enumerate(upload_list):
+                ext = Path(up.filename or "image.jpg").suffix.lower() or ".jpg"
+                dest = queue_dir / f"item_{idx}_{uuid.uuid4().hex[:6]}{ext}"
+                total_bytes = 0
+                with dest.open("wb") as fp:
+                    while chunk := await up.read(1024 * 1024):
+                        total_bytes += len(chunk)
+                        if total_bytes > max_bytes:
+                            raise HTTPException(
+                                status_code=413,
+                                detail=f"File vượt quá giới hạn {settings.max_upload_mb} MB",
+                            )
+                        fp.write(chunk)
+                saved_paths.append(str(dest))
+        except HTTPException:
+            shutil.rmtree(queue_dir, ignore_errors=True)
+            session.rollback()
+            raise
         item.image_paths = saved_paths
 
     session.commit()
@@ -592,7 +607,7 @@ async def add_product_queue_item(
     return _to_queue_out(item, session)
 
 
-@router.delete("/product-queue/{item_id}", status_code=204)
+@router.delete("/product-queue/{item_id}", status_code=204, dependencies=[Depends(require_api_key)])
 def delete_product_queue_item(item_id: int, session: Session = Depends(get_session)) -> None:
     item = session.get(ProductQueueItem, item_id)
     if item is None:
@@ -628,14 +643,14 @@ def get_autopilot_12h_status() -> dict[str, Any]:
     return status
 
 
-@router.patch("/autopilot-12h")
+@router.patch("/autopilot-12h", dependencies=[Depends(require_api_key)])
 def toggle_autopilot_12h(payload: Autopilot12hToggleRequest) -> dict[str, Any]:
     from app.services.autopilot_12h import set_enabled
 
     return set_enabled(payload.enabled)
 
 
-@router.post("/autopilot-12h/run-now")
+@router.post("/autopilot-12h/run-now", dependencies=[Depends(require_api_key)])
 def trigger_autopilot_12h_now() -> dict[str, Any]:
     from app.services.autopilot_12h import run_asmr_batch
 
