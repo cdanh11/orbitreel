@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import shutil
@@ -124,6 +125,64 @@ def _run_gdrive(args: list[str], timeout: int = 300) -> Any:
         return _extract_json(proc.stdout)
     except Exception as exc:
         raise RuntimeError(f"gdrive trả về JSON không hợp lệ: {exc}") from exc
+
+
+def _compute_md5(file_path: Path) -> str:
+    digest = hashlib.md5()
+    with file_path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _extract_meta_dict(payload: Any) -> dict[str, Any]:
+    if isinstance(payload, dict):
+        file_obj = payload.get("file")
+        if isinstance(file_obj, dict):
+            return file_obj
+        return payload
+    if isinstance(payload, list) and payload and isinstance(payload[0], dict):
+        return _extract_meta_dict(payload[0])
+    return {}
+
+
+def _verify_drive_upload(file_id: str, mp4_path: Path) -> None:
+    """Verify uploaded Drive file size and/or md5Checksum against local MP4."""
+    meta_res = _run_gdrive(["readonly", "meta", file_id, "--json"], timeout=60)
+    meta = _extract_meta_dict(meta_res)
+    if not meta:
+        raise RuntimeError(f"Drive metadata trống cho {mp4_path.name} ({file_id})")
+
+    raw_size = meta.get("size")
+    if raw_size is None:
+        raw_size = meta.get("sizeBytes")
+    raw_md5 = meta.get("md5Checksum") or meta.get("md5")
+
+    if raw_size is None and not raw_md5:
+        raise RuntimeError(
+            f"Drive metadata thiếu size và md5Checksum cho {mp4_path.name} ({file_id})"
+        )
+
+    if raw_size is not None:
+        try:
+            remote_size = int(raw_size)
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError(
+                f"Drive metadata size không hợp lệ ({raw_size!r}) cho {mp4_path.name}"
+            ) from exc
+        local_size = mp4_path.stat().st_size
+        if remote_size != local_size:
+            raise RuntimeError(
+                f"Drive size mismatch cho {mp4_path.name}: local={local_size}, remote={remote_size}"
+            )
+
+    if raw_md5:
+        local_md5 = _compute_md5(mp4_path)
+        remote_md5 = str(raw_md5).strip().lower()
+        if remote_md5 != local_md5.lower():
+            raise RuntimeError(
+                f"Drive md5Checksum mismatch cho {mp4_path.name}: local={local_md5}, remote={remote_md5}"
+            )
 
 
 def _find_or_create_folder(name: str, parent_id: str | None = None) -> str:
@@ -303,6 +362,8 @@ def archive_expired_outputs(
             file_id = _extract_id(upload_res)
             if not file_id:
                 raise RuntimeError(f"Upload thành công nhưng không có file ID cho {mp4_path.name}")
+
+            _verify_drive_upload(file_id, mp4_path)
 
             url_res = _run_gdrive(["readonly", "url", file_id, "--json"], timeout=60)
             drive_url = None
