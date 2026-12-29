@@ -1,4 +1,4 @@
-"""Deterministic 3-way sorting algorithm race 60 FPS Shorts renderer."""
+"""Deterministic 3-way sorting algorithm race 60 FPS Shorts renderer (CS-accurate)."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import random
 import subprocess
 import tempfile
 import wave
+from bisect import bisect_right
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -28,15 +29,44 @@ SAMPLE_RATE = 44100
 @dataclass
 class AlgoTrace:
     name: str
+    display_name: str
     big_o: str
     accent_rgb: tuple[int, int, int]
     states: list[list[int]]
     active_indices: list[tuple[int, int]]
-    ops_counts: list[int]
-    total_ops: int
+    access_counts: list[int]
+    cmp_counts: list[int]
+    total_accesses: int
+    total_comparisons: int
     finish_frame: int = 0
     finish_time_s: float = 0.0
     rank: int = 0
+
+
+class _TrackedMetrics:
+    def __init__(self) -> None:
+        self.accesses = 0
+        self.comparisons = 0
+
+    def compare(self, a: int, b: int) -> bool:
+        self.comparisons += 1
+        return a <= b
+
+
+class _TrackedArray:
+    """Instrumented array counting every read and write uniformly."""
+
+    def __init__(self, data: list[int], metrics: _TrackedMetrics) -> None:
+        self.data = list(data)
+        self.metrics = metrics
+
+    def get(self, idx: int) -> int:
+        self.metrics.accesses += 1
+        return self.data[idx]
+
+    def set(self, idx: int, val: int) -> None:
+        self.metrics.accesses += 1
+        self.data[idx] = val
 
 
 def _load_font(size: int, bold: bool = True) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
@@ -97,155 +127,303 @@ def _bar_palette(n: int) -> list[tuple[int, int, int]]:
 
 
 def _trace_quicksort(arr: list[int]) -> AlgoTrace:
-    a = list(arr)
-    states: list[list[int]] = [list(a)]
+    metrics = _TrackedMetrics()
+    a = _TrackedArray(arr, metrics)
+    states: list[list[int]] = [list(a.data)]
     active: list[tuple[int, int]] = [(0, 0)]
-    ops_counts: list[int] = [0]
-    ops = 0
+    access_counts: list[int] = [0]
+    cmp_counts: list[int] = [0]
 
-    stack: list[tuple[int, int]] = [(0, len(a) - 1)]
+    def record(i0: int, i1: int) -> None:
+        states.append(list(a.data))
+        active.append((i0, i1))
+        access_counts.append(metrics.accesses)
+        cmp_counts.append(metrics.comparisons)
+
+    def swap(idx_a: int, idx_b: int) -> None:
+        if idx_a == idx_b:
+            return
+        va = a.get(idx_a)
+        vb = a.get(idx_b)
+        a.set(idx_a, vb)
+        a.set(idx_b, va)
+        record(idx_a, idx_b)
+
+    stack: list[tuple[int, int]] = [(0, len(a.data) - 1)]
     while stack:
         lo, hi = stack.pop()
         if lo >= hi:
             continue
-        pivot = a[hi]
+        mid = (lo + hi) // 2
+        # Median-of-3 pivot selection
+        if not metrics.compare(a.get(lo), a.get(mid)):
+            swap(lo, mid)
+        if not metrics.compare(a.get(lo), a.get(hi)):
+            swap(lo, hi)
+        if metrics.compare(a.get(mid), a.get(hi)):
+            swap(mid, hi)
+
+        pivot = a.get(hi)
         i = lo
         for j in range(lo, hi):
-            ops += 1
-            if a[j] <= pivot:
-                a[i], a[j] = a[j], a[i]
-                ops += 1
-                states.append(list(a))
-                active.append((i, j))
-                ops_counts.append(ops)
+            val_j = a.get(j)
+            if metrics.compare(val_j, pivot):
+                if i != j:
+                    swap(i, j)
+                else:
+                    record(j, hi)
                 i += 1
             else:
-                states.append(list(a))
-                active.append((j, hi))
-                ops_counts.append(ops)
-        a[i], a[hi] = a[hi], a[i]
-        ops += 1
-        states.append(list(a))
-        active.append((i, hi))
-        ops_counts.append(ops)
+                record(j, hi)
+        swap(i, hi)
         stack.append((lo, i - 1))
         stack.append((i + 1, hi))
 
     return AlgoTrace(
         name="QUICKSORT",
-        big_o="O(n log n)",
+        display_name="QuickSort",
+        big_o="Avg O(n log n) / O(n²)",
         accent_rgb=(56, 189, 248),
         states=states,
         active_indices=active,
-        ops_counts=ops_counts,
-        total_ops=ops,
+        access_counts=access_counts,
+        cmp_counts=cmp_counts,
+        total_accesses=metrics.accesses,
+        total_comparisons=metrics.comparisons,
     )
 
 
 def _trace_mergesort(arr: list[int]) -> AlgoTrace:
-    a = list(arr)
-    n = len(a)
-    states: list[list[int]] = [list(a)]
+    metrics = _TrackedMetrics()
+    n = len(arr)
+    main_arr = _TrackedArray(arr, metrics)
+    aux_arr = _TrackedArray(arr, metrics)
+    src, dst = main_arr, aux_arr
+
+    states: list[list[int]] = [list(main_arr.data)]
     active: list[tuple[int, int]] = [(0, 0)]
-    ops_counts: list[int] = [0]
-    ops = 0
+    access_counts: list[int] = [0]
+    cmp_counts: list[int] = [0]
+
+    def record(view_arr: list[int], i0: int, i1: int) -> None:
+        states.append(list(view_arr))
+        active.append((i0, i1))
+        access_counts.append(metrics.accesses)
+        cmp_counts.append(metrics.comparisons)
 
     width = 1
     while width < n:
         for start in range(0, n, 2 * width):
             mid = min(start + width, n)
             end = min(start + 2 * width, n)
-            left = a[start:mid]
-            right = a[mid:end]
-            li = 0
-            ri = 0
+            li = start
+            ri = mid
             k = start
-            while li < len(left) and ri < len(right):
-                ops += 1
-                if left[li] <= right[ri]:
-                    a[k] = left[li]
+
+            lv = src.get(li) if li < mid else 0
+            rv = src.get(ri) if ri < end else 0
+            while li < mid and ri < end:
+                if metrics.compare(lv, rv):
+                    dst.set(k, lv)
+                    record(dst.data, k, li)
                     li += 1
+                    if li < mid:
+                        lv = src.get(li)
                 else:
-                    a[k] = right[ri]
+                    dst.set(k, rv)
+                    record(dst.data, k, ri)
                     ri += 1
-                ops += 1
-                states.append(list(a))
-                active.append((k, min(end - 1, mid + ri)))
-                ops_counts.append(ops)
+                    if ri < end:
+                        rv = src.get(ri)
                 k += 1
-            while li < len(left):
-                a[k] = left[li]
+
+            while li < mid:
+                dst.set(k, lv)
+                record(dst.data, k, li)
                 li += 1
-                ops += 1
-                states.append(list(a))
-                active.append((k, k))
-                ops_counts.append(ops)
                 k += 1
-            while ri < len(right):
-                a[k] = right[ri]
+                if li < mid:
+                    lv = src.get(li)
+
+            while ri < end:
+                dst.set(k, rv)
+                record(dst.data, k, ri)
                 ri += 1
-                ops += 1
-                states.append(list(a))
-                active.append((k, k))
-                ops_counts.append(ops)
                 k += 1
+                if ri < end:
+                    rv = src.get(ri)
+
+        src, dst = dst, src
         width *= 2
+
+    if src is not main_arr:
+        for idx in range(n):
+            main_arr.set(idx, src.get(idx))
+            record(main_arr.data, idx, idx)
 
     return AlgoTrace(
         name="MERGESORT",
-        big_o="O(n log n)",
+        display_name="MergeSort",
+        big_o="O(n log n) · O(n) aux",
         accent_rgb=(168, 85, 247),
         states=states,
         active_indices=active,
-        ops_counts=ops_counts,
-        total_ops=ops,
+        access_counts=access_counts,
+        cmp_counts=cmp_counts,
+        total_accesses=metrics.accesses,
+        total_comparisons=metrics.comparisons,
     )
 
 
 def _trace_radixsort(arr: list[int]) -> AlgoTrace:
-    a = list(arr)
-    max_val = max(a) if a else 0
-    states: list[list[int]] = [list(a)]
-    active: list[tuple[int, int]] = [(0, 0)]
-    ops_counts: list[int] = [0]
-    ops = 0
+    """LSD Counting-Sort RadixSort in Base-16 (4-bit shifts, 0 comparisons)."""
+    metrics = _TrackedMetrics()
+    n = len(arr)
+    main_arr = _TrackedArray(arr, metrics)
+    aux_arr = _TrackedArray(arr, metrics)
+    src, dst = main_arr, aux_arr
+    max_val = max(arr) if arr else 0
 
-    exp = 1
-    while max_val // exp > 0:
-        buckets: list[list[int]] = [[] for _ in range(10)]
-        for idx, val in enumerate(a):
-            digit = (val // exp) % 10
-            buckets[digit].append(val)
-            ops += 1
-            if idx % 2 == 0:
-                states.append(list(a))
-                active.append((idx, idx))
-                ops_counts.append(ops)
-        out_idx = 0
-        for bucket in buckets:
-            for val in bucket:
-                a[out_idx] = val
-                ops += 1
-                states.append(list(a))
-                active.append((out_idx, out_idx))
-                ops_counts.append(ops)
-                out_idx += 1
-        exp *= 10
+    states: list[list[int]] = [list(main_arr.data)]
+    active: list[tuple[int, int]] = [(0, 0)]
+    access_counts: list[int] = [0]
+    cmp_counts: list[int] = [0]
+
+    def record(view_arr: list[int], i0: int, i1: int) -> None:
+        states.append(list(view_arr))
+        active.append((i0, i1))
+        access_counts.append(metrics.accesses)
+        cmp_counts.append(metrics.comparisons)
+
+    shift = 0
+    while (max_val >> shift) > 0:
+        count = _TrackedArray([0] * 16, metrics)
+        for i in range(n):
+            val = src.get(i)
+            digit = (val >> shift) & 0xF
+            count.set(digit, count.get(digit) + 1)
+            if i % 2 == 0:
+                record(src.data, i, i)
+
+        for d in range(1, 16):
+            count.set(d, count.get(d) + count.get(d - 1))
+
+        for i in range(n - 1, -1, -1):
+            val = src.get(i)
+            digit = (val >> shift) & 0xF
+            pos = count.get(digit) - 1
+            count.set(digit, pos)
+            dst.set(pos, val)
+            record(dst.data, pos, i)
+
+        src, dst = dst, src
+        shift += 4
+
+    if src is not main_arr:
+        for idx in range(n):
+            main_arr.set(idx, src.get(idx))
+            record(main_arr.data, idx, idx)
 
     return AlgoTrace(
         name="RADIXSORT",
-        big_o="O(n · k)",
+        display_name="RadixSort",
+        big_o="O(d(n+b)) · B16",
         accent_rgb=(52, 211, 153),
         states=states,
         active_indices=active,
-        ops_counts=ops_counts,
-        total_ops=ops,
+        access_counts=access_counts,
+        cmp_counts=cmp_counts,
+        total_accesses=metrics.accesses,
+        total_comparisons=metrics.comparisons,
     )
 
 
-async def _synth_voice_async(text: str, out_mp3: Path, voice: str = "en-US-AndrewNeural") -> None:
-    comm = edge_tts.Communicate(text=text, voice=voice, rate="+6%")
-    await comm.save(str(out_mp3))
+def _step_index_for_budget(trace: AlgoTrace, budget: int) -> int:
+    """Return latest trace step index whose cumulative accesses <= budget."""
+    idx = bisect_right(trace.access_counts, budget) - 1
+    return max(0, min(len(trace.states) - 1, idx))
+
+
+async def _synth_voice_with_timings_async(
+    text: str,
+    out_mp3: Path,
+    voice: str = "en-US-AndrewNeural",
+) -> list[dict[str, Any]]:
+    comm = edge_tts.Communicate(
+        text=text,
+        voice=voice,
+        rate="+6%",
+        boundary="WordBoundary",
+    )
+    timings: list[dict[str, Any]] = []
+    with out_mp3.open("wb") as fh:
+        async for chunk in comm.stream():
+            ctype = chunk.get("type")
+            if ctype == "audio":
+                fh.write(chunk["data"])
+            elif ctype == "WordBoundary":
+                start_s = float(chunk.get("offset", 0)) / 10_000_000.0
+                dur_s = float(chunk.get("duration", 0)) / 10_000_000.0
+                word = str(chunk.get("text") or "").strip()
+                if word:
+                    timings.append(
+                        {
+                            "word": word,
+                            "start": start_s,
+                            "end": start_s + max(0.05, dur_s),
+                        }
+                    )
+    return timings
+
+
+def _build_word_boundary_captions(
+    text: str,
+    timings: list[dict[str, Any]],
+    total_duration_s: float,
+) -> list[tuple[float, float, str]]:
+    """Group word-boundary timings into balanced 4-6 word lines with no 1-word orphans."""
+    if timings:
+        groups: list[list[dict[str, Any]]] = []
+        idx = 0
+        n = len(timings)
+        while idx < n:
+            take = 5
+            if n - (idx + take) == 1:
+                take = 6  # merge trailing single-word orphan into previous chunk
+            elif n - idx <= 6:
+                take = n - idx
+            groups.append(timings[idx : idx + take])
+            idx += take
+
+        chunks: list[tuple[float, float, str]] = []
+        for g_idx, grp in enumerate(groups):
+            start_s = grp[0]["start"]
+            end_s = groups[g_idx + 1][0]["start"] if g_idx + 1 < len(groups) else grp[-1]["end"]
+            line = " ".join(w["word"] for w in grp)
+            chunks.append((start_s, max(start_s + 0.35, end_s), line))
+        return chunks
+
+    words = text.split()
+    lines: list[str] = []
+    idx = 0
+    while idx < len(words):
+        take = 5
+        if len(words) - (idx + take) == 1:
+            take = 6
+        elif len(words) - idx <= 6:
+            take = len(words) - idx
+        lines.append(" ".join(words[idx : idx + take]))
+        idx += take
+    if not lines:
+        return []
+    total_chars = sum(len(g) for g in lines) or 1
+    t = 0.0
+    fallback: list[tuple[float, float, str]] = []
+    for g in lines:
+        dur = max(0.8, (len(g) / total_chars) * max(1.0, total_duration_s - 0.2))
+        fallback.append((t, min(total_duration_s, t + dur), g))
+        t += dur
+    return fallback
 
 
 def _probe_duration_s(ffmpeg_or_probe: str | Path, media_path: Path) -> float:
@@ -267,6 +445,8 @@ def _probe_duration_s(ffmpeg_or_probe: str | Path, media_path: Path) -> float:
 def _generate_synth_audio(
     traces: list[AlgoTrace],
     total_frames: int,
+    start_delay_frames: int,
+    accesses_per_sec: float,
     n_elements: int,
     wav_path: Path,
 ) -> None:
@@ -274,17 +454,15 @@ def _generate_synth_audio(
     audio = np.zeros(total_samples, dtype=np.float32)
     samples_per_frame = SAMPLE_RATE // FPS
 
-    for f_idx in range(total_frames):
-        # Pick highest-priority active algorithm still running
+    for f_idx in range(start_delay_frames, total_frames):
+        budget = int(((f_idx - start_delay_frames) / FPS) * accesses_per_sec)
         freqs: list[float] = []
         for tr in traces:
             if f_idx <= tr.finish_frame:
-                step_idx = min(
-                    len(tr.states) - 1,
-                    int((f_idx / max(1, tr.finish_frame)) * (len(tr.states) - 1)),
-                )
+                step_idx = _step_index_for_budget(tr, budget)
                 idx_a, _ = tr.active_indices[step_idx]
-                val = tr.states[step_idx][min(len(tr.states[step_idx]) - 1, idx_a)]
+                arr_state = tr.states[step_idx]
+                val = arr_state[min(len(arr_state) - 1, idx_a)]
                 freq = 220.0 + (val / max(1, n_elements)) * 980.0
                 freqs.append(freq)
 
@@ -298,8 +476,7 @@ def _generate_synth_audio(
                 wave_sum += np.sin(2.0 * math.pi * fq * t)
             audio[start:end] += (wave_sum / max(1, len(freqs[:2]))) * env
 
-    # Celebratory chime triad when each algorithm finishes
-    chime_notes = [523.25, 659.25, 783.99, 1046.50]
+    chime_notes = [523.25, 659.25, 783.99]
     for tr in traces:
         start = int((tr.finish_frame / FPS) * SAMPLE_RATE)
         dur = int(0.35 * SAMPLE_RATE)
@@ -308,9 +485,9 @@ def _generate_synth_audio(
             t = np.arange(end - start, dtype=np.float32) / SAMPLE_RATE
             env = np.exp(-t * 9.0) * 0.18
             chime = np.zeros_like(t)
-            for note in chime_notes[:3]:
+            for note in chime_notes:
                 chime += np.sin(2.0 * math.pi * note * t)
-            audio[start:end] += (chime / 3.0) * env
+            audio[start:end] += (chime / len(chime_notes)) * env
 
     audio = np.clip(audio, -0.95, 0.95)
     pcm = (audio * 32767.0).astype(np.int16)
@@ -322,30 +499,13 @@ def _generate_synth_audio(
         wf.writeframes(stereo.tobytes())
 
 
-def _caption_chunks(text: str, total_duration_s: float) -> list[tuple[float, float, str]]:
-    words = text.split()
-    groups: list[str] = []
-    for i in range(0, len(words), 5):
-        groups.append(" ".join(words[i : i + 5]))
-    if not groups:
-        return []
-    total_chars = sum(len(g) for g in groups) or 1
-    t = 0.0
-    chunks: list[tuple[float, float, str]] = []
-    for g in groups:
-        dur = max(0.9, (len(g) / total_chars) * (total_duration_s - 0.3))
-        chunks.append((t, min(total_duration_s, t + dur), g))
-        t += dur
-    return chunks
-
-
 def render_sorting_race_short(
     output_path: str | Path,
     *,
     seed: int = 20261231,
     n_elements: int = 180,
 ) -> dict[str, Any]:
-    """Render a 1080x1920 60fps 3-way sorting race Short with US English voiceover."""
+    """Render a 1080x1920 60fps CS-accurate 3-way sorting race Short."""
     out_file = Path(output_path)
     out_file.parent.mkdir(parents=True, exist_ok=True)
     ffmpeg_bin = str(get_settings().resolve_ffmpeg())
@@ -360,32 +520,32 @@ def render_sorting_race_short(
         _trace_radixsort(base_arr),
     ]
 
-    # Normalize race speed: all 3 run at the same ops/sec rate.
-    max_ops = max(tr.total_ops for tr in traces)
-    race_duration_s = 22.0
-    ops_per_sec = max_ops / race_duration_s
-    start_delay_frames = int(2.2 * FPS)  # 2.2s hook + guess setup before bars move
+    max_accesses = max(tr.total_accesses for tr in traces)
+    start_delay_frames = int(3.0 * FPS)  # 3.0s hook + guess setup before bars move
+    race_duration_s = 20.0
+    accesses_per_sec = max_accesses / race_duration_s
 
     for tr in traces:
-        run_frames = max(60, int((tr.total_ops / ops_per_sec) * FPS))
+        run_frames = max(60, int(round((tr.total_accesses / accesses_per_sec) * FPS)))
         tr.finish_frame = start_delay_frames + run_frames
-        tr.finish_time_s = round(tr.finish_frame / FPS, 2)
+        tr.finish_time_s = round((tr.finish_frame - start_delay_frames) / FPS, 2)
 
-    ranked = sorted(traces, key=lambda t: t.total_ops)
+    ranked = sorted(traces, key=lambda t: t.total_accesses)
     for rank_idx, tr in enumerate(ranked, start=1):
         tr.rank = rank_idx
 
     first, second, third = ranked[0], ranked[1], ranked[2]
     narration = (
-        f"Three legendary sorting algorithms. {n_elements} shuffled bars. "
-        f"Which one finishes first? "
-        f"Pick QuickSort, MergeSort, or RadixSort right now. "
-        f"Look at {first.name.title()} pulling ahead, finishing first in just "
-        f"{first.total_ops:,} operations! "
-        f"{second.name.title()} takes second at {second.total_ops:,}, "
-        f"and {third.name.title()} closes out at {third.total_ops:,}. "
-        f"Comparison sorts hit the O of n log n limit, while RadixSort buckets digits "
-        f"straight into place without a single comparison. Follow for the next showdown."
+        f"Three classic sorting algorithms. {n_elements} integers. "
+        f"Measured by total array accesses, every read and write. "
+        f"Which one finishes first? Pick QuickSort, MergeSort, or RadixSort. "
+        f"Watch the race: {first.display_name} wins in {first.total_accesses:,} accesses "
+        f"with {first.total_comparisons:,} comparisons! "
+        f"{second.display_name} takes second at {second.total_accesses:,}, "
+        f"and {third.display_name} finishes third at {third.total_accesses:,}. "
+        f"Comparison sorts cannot beat the Omega of n log n comparison lower bound, "
+        f"while Base-16 RadixSort groups bounded integers by bit-shifts with zero comparisons. "
+        f"Follow for the next algorithm test."
     )
 
     with tempfile.TemporaryDirectory(prefix="algo_race_") as tmp_str:
@@ -394,25 +554,32 @@ def render_sorting_race_short(
         synth_wav = tmp / "synth.wav"
         silent_mp4 = tmp / "video_only.mp4"
 
-        asyncio.run(_synth_voice_async(narration, voice_mp3))
+        word_timings = asyncio.run(_synth_voice_with_timings_async(narration, voice_mp3))
         voice_dur = _probe_duration_s(ffmpeg_bin, voice_mp3)
 
         max_finish_frame = max(tr.finish_frame for tr in traces)
-        total_duration_s = max(voice_dur + 1.2, (max_finish_frame / FPS) + 4.0)
+        total_duration_s = max(voice_dur + 1.0, (max_finish_frame / FPS) + 3.5)
         total_frames = int(math.ceil(total_duration_s * FPS))
 
-        _generate_synth_audio(traces, total_frames, n_elements, synth_wav)
-        chunks = _caption_chunks(narration, voice_dur)
+        _generate_synth_audio(
+            traces,
+            total_frames,
+            start_delay_frames,
+            accesses_per_sec,
+            n_elements,
+            synth_wav,
+        )
+        chunks = _build_word_boundary_captions(narration, word_timings, voice_dur)
         palette = _bar_palette(n_elements)
 
         font_title = _load_font(62, bold=True)
-        font_sub = _load_font(30, bold=True)
-        font_lane = _load_font(38, bold=True)
-        font_badge = _load_font(26, bold=True)
-        font_ops = _load_font(32, bold=True)
-        font_caption = _load_font(40, bold=True)
+        font_sub = _load_font(27, bold=True)
+        font_lane = _load_font(36, bold=True)
+        font_badge = _load_font(23, bold=True)
+        font_ops = _load_font(30, bold=True)
+        font_cmp = _load_font(22, bold=True)
+        font_caption = _load_font(37, bold=True)
 
-        # Open ffmpeg rawvideo pipe
         encode_cmd = [
             ffmpeg_bin,
             "-y",
@@ -456,7 +623,7 @@ def render_sorting_race_short(
         bar_step = bar_area_w / n_elements
         bar_w = max(2, int(math.floor(bar_step)) - 1)
 
-        rank_labels = {1: "1ST PLACE", 2: "2ND PLACE", 3: "3RD PLACE"}
+        rank_labels = {1: "1ST", 2: "2ND", 3: "3RD"}
         rank_colors = {1: (16, 185, 129), 2: (56, 189, 248), 3: (168, 85, 247)}
 
         for f_idx in range(total_frames):
@@ -464,7 +631,6 @@ def render_sorting_race_short(
             frame = bg_base.copy()
             draw = ImageDraw.Draw(frame)
 
-            # Top Hook Header (clean safe zone, zero corner watermarks)
             draw.text(
                 (WIDTH // 2, 145),
                 "WHICH SORT WINS?",
@@ -474,10 +640,16 @@ def render_sorting_race_short(
             )
             draw.text(
                 (WIDTH // 2, 212),
-                f"{n_elements} SHUFFLED BARS  ·  SAME OP SPEED  ·  LIVE COUNTERS",
+                f"{n_elements} INTEGERS  ·  EQUAL ARRAY-ACCESS SPEED  ·  READS + WRITES",
                 fill=(56, 189, 248),
                 font=font_sub,
                 anchor="mm",
+            )
+
+            budget = (
+                int(((f_idx - start_delay_frames) / FPS) * accesses_per_sec)
+                if f_idx >= start_delay_frames
+                else 0
             )
 
             for idx, tr in enumerate(traces):
@@ -493,21 +665,21 @@ def render_sorting_race_short(
                     width=3 if done else 2,
                 )
 
-                # Lane Header
+                # Left header: Algorithm name + Big-O badge below/beside cleanly
                 draw.text(
-                    (lane_x0 + 28, ly0 + 36),
+                    (lane_x0 + 26, ly0 + 34),
                     tr.name,
                     fill=tr.accent_rgb,
                     font=font_lane,
                     anchor="lm",
                 )
                 draw.rounded_rectangle(
-                    [lane_x0 + 275, ly0 + 18, lane_x0 + 420, ly0 + 54],
-                    radius=10,
+                    [lane_x0 + 26, ly0 + 62, lane_x0 + 310, ly0 + 96],
+                    radius=9,
                     fill=(30, 41, 59),
                 )
                 draw.text(
-                    (lane_x0 + 347, ly0 + 36),
+                    (lane_x0 + 168, ly0 + 79),
                     tr.big_o,
                     fill=(203, 213, 225),
                     font=font_badge,
@@ -519,40 +691,43 @@ def render_sorting_race_short(
                 elif done:
                     step_idx = len(tr.states) - 1
                 else:
-                    progress = (f_idx - start_delay_frames) / max(
-                        1, tr.finish_frame - start_delay_frames
-                    )
-                    step_idx = min(len(tr.states) - 1, int(progress * (len(tr.states) - 1)))
+                    step_idx = _step_index_for_budget(tr, budget)
 
-                cur_ops = tr.ops_counts[step_idx]
-                ops_text = f"{cur_ops:,} OPS"
+                cur_acc = tr.access_counts[step_idx]
+                cur_cmp = tr.cmp_counts[step_idx]
                 draw.text(
-                    (lane_x1 - 28, ly0 + 36),
-                    ops_text,
+                    (lane_x1 - 26, ly0 + 32),
+                    f"{cur_acc:,} ACC",
                     fill=(248, 250, 252),
                     font=font_ops,
+                    anchor="rm",
+                )
+                draw.text(
+                    (lane_x1 - 26, ly0 + 68),
+                    f"{cur_cmp:,} CMP",
+                    fill=(148, 163, 184),
+                    font=font_cmp,
                     anchor="rm",
                 )
 
                 if done:
                     badge_txt = f"{rank_labels[tr.rank]}  ·  {tr.finish_time_s:.1f}s"
-                    bx0 = lane_x1 - 265
+                    bx0, bx1 = lane_x0 + 330, lane_x0 + 520
                     draw.rounded_rectangle(
-                        [bx0, ly0 + 66, lane_x1 - 24, ly0 + 102],
-                        radius=10,
+                        [bx0, ly0 + 62, bx1, ly0 + 96],
+                        radius=9,
                         fill=rank_colors[tr.rank],
                     )
                     draw.text(
-                        ((bx0 + lane_x1 - 24) // 2, ly0 + 84),
+                        ((bx0 + bx1) // 2, ly0 + 79),
                         badge_txt,
                         fill=(9, 13, 22),
                         font=font_badge,
                         anchor="mm",
                     )
 
-                # Bars area
-                bars_bottom = ly1 - 22
-                bars_max_h = lane_h - 115
+                bars_bottom = ly1 - 20
+                bars_max_h = lane_h - 118
                 arr_state = tr.states[step_idx]
                 act_a, act_b = tr.active_indices[step_idx]
                 sweep_progress = (f_idx - tr.finish_frame) / (0.65 * FPS) if done else -1.0
@@ -572,7 +747,6 @@ def render_sorting_race_short(
                         col = palette[val - 1]
                     draw.rectangle([bx, by, bx + bar_w, bars_bottom], fill=col)
 
-            # Bottom Safe-Zone Captions (above Shorts bottom UI)
             active_cap = ""
             for c_start, c_end, c_txt in chunks:
                 if c_start <= t_sec <= c_end:
@@ -580,7 +754,7 @@ def render_sorting_race_short(
                     break
             if active_cap:
                 draw.rounded_rectangle(
-                    [72, 1548, WIDTH - 72, 1692],
+                    [64, 1548, WIDTH - 64, 1692],
                     radius=22,
                     fill=(15, 23, 42),
                     outline=(56, 189, 248),
@@ -602,7 +776,6 @@ def render_sorting_race_short(
         if ret != 0:
             raise RuntimeError(f"ffmpeg rawvideo failed: {stderr_bytes.decode(errors='ignore')}")
 
-        # Mix voiceover (lead) + synth audio + loudnorm (-14 LUFS)
         mix_cmd = [
             ffmpeg_bin,
             "-y",
@@ -645,7 +818,8 @@ def render_sorting_race_short(
         "seed": seed,
         "n_elements": n_elements,
         "finish_order": [tr.name for tr in ranked],
-        "ops_by_algo": {tr.name: tr.total_ops for tr in ranked},
+        "accesses_by_algo": {tr.name: tr.total_accesses for tr in ranked},
+        "comparisons_by_algo": {tr.name: tr.total_comparisons for tr in ranked},
         "finish_times_s": {tr.name: tr.finish_time_s for tr in ranked},
         "narration": narration,
         "content_sha256": sha256,
@@ -655,14 +829,17 @@ def render_sorting_race_short(
             "map_variant": "3way_bar_race",
             "layout_structure": "3_lane_stacked_bar_race",
             "topic_summary": (
-                f"3-way synchronized race ({n_elements} bars): "
-                f"{first.name} ({first.total_ops:,} ops) beats {second.name} & {third.name}."
+                f"CS-accurate 3-way race ({n_elements} ints, equal array-access speed): "
+                f"{first.display_name} ({first.total_accesses:,} acc, "
+                f"{first.total_comparisons:,} cmp) beats "
+                f"{second.display_name} & {third.display_name}."
             ),
             "mechanics": [
-                "quicksort_partition",
-                "mergesort_divide_conquer",
-                "radixsort_lsd_buckets",
-                "live_ops_counter",
+                "quicksort_median3_lomuto",
+                "mergesort_pingpong_aux",
+                "radixsort_lsd_base16",
+                "tracked_array_accesses",
+                "equal_access_speed_bisect",
                 "pitch_mapped_synth",
             ],
             "composition": {
