@@ -240,7 +240,11 @@ def sync_youtube(
     }
 
 
-@router.post("/publish/{project_id}", response_model=PublishQueueItemOut, dependencies=[Depends(require_api_key)])
+@router.post(
+    "/publish/{project_id}",
+    response_model=PublishQueueItemOut,
+    dependencies=[Depends(require_api_key)],
+)
 def publish_project_to_youtube(
     project_id: int,
     payload: PublishToYouTubeRequest | None = None,
@@ -378,7 +382,11 @@ def sync_comments(
     }
 
 
-@router.post("/comments/{comment_id}/suggest-reply", response_model=ChannelCommentOut, dependencies=[Depends(require_api_key)])
+@router.post(
+    "/comments/{comment_id}/suggest-reply",
+    response_model=ChannelCommentOut,
+    dependencies=[Depends(require_api_key)],
+)
 def suggest_comment_reply(
     comment_id: int,
     session: Session = Depends(get_session),
@@ -402,7 +410,11 @@ def suggest_comment_reply(
     return _to_comment_out(comment, session)
 
 
-@router.post("/comments/{comment_id}/reply", response_model=ChannelCommentOut, dependencies=[Depends(require_api_key)])
+@router.post(
+    "/comments/{comment_id}/reply",
+    response_model=ChannelCommentOut,
+    dependencies=[Depends(require_api_key)],
+)
 def send_comment_reply(
     comment_id: int,
     payload: ReplyCommentRequest,
@@ -427,7 +439,11 @@ def send_comment_reply(
     return _to_comment_out(comment, session)
 
 
-@router.post("/comments/{comment_id}/ignore", response_model=ChannelCommentOut, dependencies=[Depends(require_api_key)])
+@router.post(
+    "/comments/{comment_id}/ignore",
+    response_model=ChannelCommentOut,
+    dependencies=[Depends(require_api_key)],
+)
 def ignore_comment(comment_id: int, session: Session = Depends(get_session)) -> ChannelCommentOut:
     comment = session.get(ChannelComment, comment_id)
     if comment is None:
@@ -482,7 +498,9 @@ def _classify_video_category(title: str) -> str:
     return "Other"
 
 
-def _fetch_channel_top_geographies(creds: Any, target_region: str) -> tuple[list[dict[str, Any]], float]:
+def _fetch_channel_top_geographies(
+    creds: Any, target_region: str
+) -> tuple[list[dict[str, Any]], float]:
     """Query YouTube Analytics API v2 for 90-day country view breakdown."""
     try:
         yta = build("youtubeAnalytics", "v2", credentials=creds)
@@ -666,10 +684,14 @@ def youtube_live_tracker(
     refresh: bool = Query(default=False),
     session: Session = Depends(get_session),
 ) -> dict[str, Any]:
-    """Fetch live YouTube channel/video metrics (views, likes, comments) and winning niche analysis."""
+    """Fetch live YouTube channel/video metrics (views, likes, comments) and niche analysis."""
     now = time.time()
     cached = _LIVE_TRACKER_CACHE.get("data")
-    if not refresh and cached is not None and (now - float(_LIVE_TRACKER_CACHE.get("ts") or 0.0)) < _LIVE_TRACKER_TTL_S:
+    if (
+        not refresh
+        and cached is not None
+        and (now - float(_LIVE_TRACKER_CACHE.get("ts") or 0.0)) < _LIVE_TRACKER_TTL_S
+    ):
         cached["pipeline_progress"] = _build_db_pipeline_progress(session)
         cached["active_alerts"] = _serialize_active_alerts(session)
         cached["disk_usage"] = get_disk_usage_report()
@@ -691,7 +713,9 @@ def youtube_live_tracker(
             continue
         try:
             yt = build("youtube", "v3", credentials=creds)
-            ch_resp = yt.channels().list(part="snippet,statistics,contentDetails", mine=True).execute()
+            ch_resp = (
+                yt.channels().list(part="snippet,statistics,contentDetails", mine=True).execute()
+            )
             items = ch_resp.get("items") or []
             if not items:
                 continue
@@ -701,19 +725,31 @@ def youtube_live_tracker(
             ch_subs = int(ch_stats.get("subscriberCount") or 0)
             ch_views = int(ch_stats.get("viewCount") or 0)
             ch_video_count = int(ch_stats.get("videoCount") or 0)
-            uploads_pl = ((ch_item.get("contentDetails") or {}).get("relatedPlaylists") or {}).get("uploads")
-            yt_handle = (ch_item.get("snippet") or {}).get("customUrl") or ch.youtube_handle or ch.name
+            uploads_pl = ((ch_item.get("contentDetails") or {}).get("relatedPlaylists") or {}).get(
+                "uploads"
+            )
+            yt_handle = (
+                (ch_item.get("snippet") or {}).get("customUrl") or ch.youtube_handle or ch.name
+            )
 
             ch_videos: list[dict[str, Any]] = []
             if uploads_pl:
-                pl_resp = yt.playlistItems().list(part="contentDetails", playlistId=uploads_pl, maxResults=30).execute()
+                pl_resp = (
+                    yt.playlistItems()
+                    .list(part="contentDetails", playlistId=uploads_pl, maxResults=30)
+                    .execute()
+                )
                 vid_ids = [
                     p["contentDetails"]["videoId"]
                     for p in (pl_resp.get("items") or [])
                     if (p.get("contentDetails") or {}).get("videoId")
                 ]
                 if vid_ids:
-                    v_resp = yt.videos().list(part="snippet,statistics,contentDetails", id=",".join(vid_ids)).execute()
+                    v_resp = (
+                        yt.videos()
+                        .list(part="snippet,statistics,contentDetails", id=",".join(vid_ids))
+                        .execute()
+                    )
                     for v in v_resp.get("items") or []:
                         vid = str(v.get("id") or "")
                         sn = v.get("snippet") or {}
@@ -806,7 +842,9 @@ def youtube_live_tracker(
     total_comments = sum(v["comments"] for v in video_rows)
     total_subs = sum(c["subscribers"] for c in channel_rows)
     total_videos = len(video_rows)
-    avg_eng = round(((total_likes + total_comments) / total_views) * 100.0, 2) if total_views > 0 else 0.0
+    avg_eng = (
+        round(((total_likes + total_comments) / total_views) * 100.0, 2) if total_views > 0 else 0.0
+    )
 
     cat_map: dict[str, list[dict[str, Any]]] = {}
     for v in video_rows:
@@ -853,28 +891,40 @@ def youtube_live_tracker(
             "mode": "ball_multiply (multiplier_gates · hexagon · 2048)",
             "title_en": "1 Ball Multiplies to 2048 Balls in a Neon Hexagon · Supernova ASMR",
             "title_ja": "【ASMR】1つの光の玉が2048個に増殖！六角形スーパーノヴァ",
-            "reason": "Nhân bản công thức #1 (1,321 views US) với bản đồ lục giác + cổng nhân 2x/3x và ngưỡng nổ 2048 bóng.",
+            "reason": (
+                "Nhân bản công thức #1 (1,321 views US) với bản đồ lục giác + "
+                "cổng nhân 2x/3x và ngưỡng nổ 2048 bóng."
+            ),
             "expected_hook": "1 Ball × Multiplier Gates → 2048 Supernova",
         },
         {
             "mode": "ring_escape (12-Ring Neon Shatter)",
             "title_en": "12 Rotating Neon Rings · Can the Core Ball Shatter All 12?",
             "title_ja": "【ASMR】回転する12層のネオンリングを全て破壊できるか？",
-            "reason": "Nhịp va chạm tăng tốc liên tục giữ chân người xem tới giây cuối khi vòng thứ 12 vỡ tung.",
+            "reason": (
+                "Nhịp va chạm tăng tốc liên tục giữ chân người xem tới giây cuối "
+                "khi vòng thứ 12 vỡ tung."
+            ),
             "expected_hook": "12 Rings · Wait for Ring #12 Shatter",
         },
         {
             "mode": "gravity_sand (8-Layer Crystal Laser)",
             "title_en": "8 Neon Crystal Sand Layers · Watch the Laser Crest Finale",
             "title_ja": "【ASMR】8色のネオン結晶砂が満たされる究極の癒し映像",
-            "reason": "Đã đạt 1,122 views trên JP B3; nâng cấp độ phân giải hạt mịn & âm thanh cát rơi stereo.",
+            "reason": (
+                "Đã đạt 1,122 views trên JP B3; nâng cấp độ phân giải hạt mịn & "
+                "âm thanh cát rơi stereo."
+            ),
             "expected_hook": "8-Layer Neon Sand · Wait for Full Crest",
         },
         {
             "mode": "xylophone_bounce (Perfect Pitch Gong)",
             "title_en": "25 Light Balls vs Perfect Pitch Xylophone · Finale Gong",
             "title_ja": "【ASMR】25個の光玉が奏でる完璧な音階｜フィナーレゴング",
-            "reason": "Kết hợp thành công 1,131 views của '25-ball drop' với âm giai Pentatonic/Hirajoshi chuẩn nhịp.",
+            "reason": (
+                "Kết hợp thành công 1,131 views của '25-ball drop' với "
+                "âm giai Pentatonic/Hirajoshi chuẩn nhịp."
+            ),
             "expected_hook": "Perfect Pitch Bounce · Wait for Finale Gong",
         },
     ]
