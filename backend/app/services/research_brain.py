@@ -464,7 +464,10 @@ def seed_initial_experiment_ideas(session: Session) -> dict[str, Any]:
             "pillar": "probability_visual",
             "title": "Galton Board 1,024 Balls: Normal Distribution Convergence",
             "hook_question": "1,024個の玉を落とすと、なぜ中心だけに集まるのか？",
-            "hypothesis": "Independent Bernoulli peg deflections converge to a binomial/normal bell curve.",
+            "hypothesis": (
+                "Independent Bernoulli peg deflections converge to a "
+                "binomial/normal bell curve."
+            ),
             "simulation_spec_json": {
                 "mode": "galton_board",
                 "arena_shape": "triangle_pegs",
@@ -475,7 +478,10 @@ def seed_initial_experiment_ideas(session: Session) -> dict[str, Any]:
                     "guess_prompt": "端か中央か、1秒で予想してみてください。",
                     "simulation_spec": "12-row Galton peg lattice with 1,024 elastic spheres",
                     "result_summary": "中央のビンに約22%の玉が集中し、美しい正規分布を形成。",
-                    "explanation": "中心極限定理により、独立した左右分岐の和は正規分布へ収束します。",
+                    "explanation": (
+                        "中心極限定理により、独立した左右分岐の和は"
+                        "正規分布へ収束します。"
+                    ),
                 },
             },
             "sources_json": [
@@ -506,7 +512,10 @@ def seed_initial_experiment_ideas(session: Session) -> dict[str, Any]:
                     "guess_prompt": "ゴールへ最短で到達する探索線を予想しよう。",
                     "simulation_spec": "64x64 procedural maze comparing A*, Dijkstra, and BFS",
                     "result_summary": "A*が探索ノード数を約65%削減して1位でゴール。",
-                    "explanation": "マンハッタン距離ヒューリスティックが不要な探索枝を刈り取ります。",
+                    "explanation": (
+                        "マンハッタン距離ヒューリスティックが"
+                        "不要な探索枝を刈り取ります。"
+                    ),
                 },
             },
             "sources_json": [
@@ -526,7 +535,10 @@ def seed_initial_experiment_ideas(session: Session) -> dict[str, Any]:
             "pillar": "what_if_physics",
             "title": "Double Pendulum Chaos: 0.001 Radian Divergence Test",
             "hook_question": "初期角度が0.001度違うだけで、軌道はどこまで変わる？",
-            "hypothesis": "Chaotic systems exhibit exponential divergence from tiny initial perturbations.",
+            "hypothesis": (
+                "Chaotic systems exhibit exponential divergence from tiny "
+                "initial perturbations."
+            ),
             "simulation_spec_json": {
                 "mode": "double_pendulum_chaos",
                 "arena_shape": "circular_arc",
@@ -589,7 +601,10 @@ def seed_initial_experiment_ideas(session: Session) -> dict[str, Any]:
             "pillar": "algorithm_race",
             "title": "QuickSort vs MergeSort vs RadixSort 500-Bar Race",
             "hook_question": "Which sorting algorithm finishes 500 shuffled bars first?",
-            "hypothesis": "Non-comparative RadixSort beats O(n log n) comparison sorts on integer keys.",
+            "hypothesis": (
+                "Non-comparative RadixSort beats O(n log n) comparison "
+                "sorts on integer keys."
+            ),
             "simulation_spec_json": {
                 "mode": "sorting_race",
                 "arena_shape": "bar_spectrum",
@@ -597,10 +612,22 @@ def seed_initial_experiment_ideas(session: Session) -> dict[str, Any]:
                 "scale": "500_elements",
                 "beats": {
                     "question": "Which algorithm sorts 500 bars fastest at 0.0s?",
-                    "guess_prompt": "Pick QuickSort, MergeSort, or RadixSort before the race starts.",
-                    "simulation_spec": "500-element synchronized step race: QuickSort vs MergeSort vs RadixSort",
-                    "result_summary": "RadixSort finishes first in O(nk) passes without element swaps.",
-                    "explanation": "Comparison sorts are lower-bounded by Omega(n log n), while RadixSort buckets digits directly.",
+                    "guess_prompt": (
+                        "Pick QuickSort, MergeSort, or RadixSort before "
+                        "the race starts."
+                    ),
+                    "simulation_spec": (
+                        "500-element synchronized step race: QuickSort vs "
+                        "MergeSort vs RadixSort"
+                    ),
+                    "result_summary": (
+                        "RadixSort finishes first in O(nk) passes "
+                        "without element swaps."
+                    ),
+                    "explanation": (
+                        "Comparison sorts are lower-bounded by Omega(n log n), "
+                        "while RadixSort buckets digits directly."
+                    ),
                     "hook_start_s": 0.0,
                 },
             },
@@ -629,10 +656,22 @@ def seed_initial_experiment_ideas(session: Session) -> dict[str, Any]:
                 "scale": "100_to_1_mass",
                 "beats": {
                     "question": "Can 100:1 colliding blocks count the digits of Pi?",
-                    "guess_prompt": "Guess the exact collision count before the heavy block reverses.",
-                    "simulation_spec": "Frictionless 1D wall-block elastic collision with 100:1 mass ratio",
-                    "result_summary": "Total collisions equal exactly 31 — the first two digits of Pi.",
-                    "explanation": "Energy and momentum conservation map phase-space bounces to arctan angles totaling pi.",
+                    "guess_prompt": (
+                        "Guess the exact collision count before the heavy "
+                        "block reverses."
+                    ),
+                    "simulation_spec": (
+                        "Frictionless 1D wall-block elastic collision with "
+                        "100:1 mass ratio"
+                    ),
+                    "result_summary": (
+                        "Total collisions equal exactly 31 — the first "
+                        "two digits of Pi."
+                    ),
+                    "explanation": (
+                        "Energy and momentum conservation map phase-space "
+                        "bounces to arctan angles totaling pi."
+                    ),
                     "hook_start_s": 0.0,
                 },
             },
