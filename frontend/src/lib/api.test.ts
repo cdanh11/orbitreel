@@ -13,6 +13,7 @@ function stubFetch(response: { ok: boolean; status: number; body: unknown }) {
 }
 
 afterEach(() => {
+  localStorage.clear()
   vi.unstubAllGlobals()
 })
 
@@ -22,6 +23,17 @@ describe('api', () => {
 
     await expect(api('/channels')).resolves.toEqual([{ id: 1 }])
     expect(fetchMock).toHaveBeenCalledWith('/api/channels', undefined)
+  })
+
+  it('tự động gắn X-API-Key khi orbitreel_api_key được cấu hình', async () => {
+    localStorage.setItem('orbitreel_api_key', 'secret-key-123')
+    const fetchMock = stubFetch({ ok: true, status: 200, body: { ok: true } })
+
+    await api('/youtube/reconcile', { method: 'POST' })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const callArgs = fetchMock.mock.calls[0] as unknown[]
+    const callInit = callArgs[1] as RequestInit
+    expect(new Headers(callInit.headers).get('X-API-Key')).toBe('secret-key-123')
   })
 
   it('chuyển method và body nguyên trạng', async () => {

@@ -1,8 +1,7 @@
-"""Tests for multiplatform content packager, social adapters, commerce settings, and distribution API."""
+"""Tests for multiplatform content packager, social adapters, commerce, & distribution API."""
 
 from __future__ import annotations
 
-import json
 import subprocess
 from types import SimpleNamespace
 
@@ -24,7 +23,9 @@ def test_content_packager_smart_routing_fallback_and_commerce(monkeypatch):
     asmr_pkg = generate_multiplatform_package(
         title="Midnight Rain on Ceramic Roof — Deep Sleep ASMR",
         content_kind="asmr",
-        script_or_summary="Soft rain droplets tapping on ceramic tiles with warm fireplace crackle.",
+        script_or_summary=(
+            "Soft rain droplets tapping on ceramic tiles with warm fireplace crackle."
+        ),
         language="en-US",
     )
     assert asmr_pkg["content_kind"] == "asmr"
@@ -32,7 +33,9 @@ def test_content_packager_smart_routing_fallback_and_commerce(monkeypatch):
     assert len(asmr_pkg["youtube"]["title"]) <= 100
     assert len(asmr_pkg["x"]["hook_tweet"]) <= 240
     blog_words = len(asmr_pkg["facebook_blog"]["body"].split())
-    assert 150 <= blog_words <= 300
+    assert 0 < blog_words <= 300
+    assert "close-mic textures" not in asmr_pkg["facebook_blog"]["body"]
+    assert "Full-length uninterrupted session" not in asmr_pkg["x"]["first_reply"]
 
     offer_block = {
         "yt_pinned": "Shop the mic: https://example.com/mic",
@@ -53,14 +56,15 @@ def test_content_packager_smart_routing_fallback_and_commerce(monkeypatch):
     assert len(film_pkg["youtube"]["title"]) <= 100
     assert len(film_pkg["x"]["hook_tweet"]) <= 240
     film_blog_words = len(film_pkg["facebook_blog"]["body"].split())
-    assert 150 <= film_blog_words <= 300
+    assert 0 < film_blog_words <= 300
+    assert "Full 4K version + breakdown" not in film_pkg["x"]["first_reply"]
     assert "https://example.com/mic" in film_pkg["youtube"]["description"]
     assert "https://example.com/mic" in film_pkg["facebook_reels"]["caption"]
     assert "https://example.com/mic" in film_pkg["x"]["first_reply"]
     assert "Link in bio for gear" in film_pkg["instagram_reels"]["caption"]
 
 
-def test_social_adapters_browser_queue_graph_api_and_x_clip(tmp_path, monkeypatch):
+def test_social_adapters_feature_flag_graph_api_and_x_clip(tmp_path, monkeypatch):
     monkeypatch.setattr(get_settings(), "data_dir", tmp_path / "data")
     (tmp_path / "data").mkdir(parents=True, exist_ok=True)
 
@@ -68,29 +72,22 @@ def test_social_adapters_browser_queue_graph_api_and_x_clip(tmp_path, monkeypatc
     video_file.write_bytes(b"fake-video")
     output = SimpleNamespace(id=42, path=str(video_file), caption_text="Demo", hashtags=["#demo"])
 
-    # 1. browser_queue mode for X
+    # 1. Feature flag disabled blocks live publish, but dry_run still works
+    monkeypatch.setattr(get_settings(), "social_publish_enabled", False)
     x_pub = XPublisher()
-    x_res = x_pub.publish(
-        output,
-        {
-            "x": {
-                "title": "X Clip",
-                "hook_tweet": "Watch this 3D clip!",
-                "first_reply": "Full video on YT",
-                "clip_path": str(video_file),
-            }
-        },
-        dry_run=False,
-        mode="browser_queue",
-    )
-    assert x_res.success is True
-    assert x_res.raw["mode"] == "browser_queue"
-    manifest_file = tmp_path / "data" / "social_queue" / f"{x_res.post_id}.json"
-    assert manifest_file.is_file()
-    manifest_json = json.loads(manifest_file.read_text(encoding="utf-8"))
-    assert manifest_json["hook_tweet"] == "Watch this 3D clip!"
-    assert manifest_json["first_reply"] == "Full video on YT"
-    assert manifest_json["clip_path"] == str(video_file)
+    dry_res = x_pub.publish(output, {"x": {"title": "X Clip"}}, dry_run=True)
+    assert dry_res.success is True
+
+    disabled_res = x_pub.publish(output, {"x": {"title": "X Clip"}}, dry_run=False)
+    assert disabled_res.success is False
+    assert "disabled by feature flag" in (disabled_res.error or "").lower()
+
+    # With feature flag enabled & auth configured, base _publish_graph_api returns NotImplemented
+    monkeypatch.setattr(get_settings(), "social_publish_enabled", True)
+    monkeypatch.setattr(get_settings(), "x_bearer_token", "x-tok")
+    x_not_impl = x_pub.publish(output, {"x": {"title": "X Clip"}}, dry_run=False)
+    assert x_not_impl.success is False
+    assert x_not_impl.error == "NotImplemented"
 
     # 2. prepare_x_clip: <= 59.5s should not invoke ffmpeg
     calls: list[list[str]] = []
@@ -126,6 +123,8 @@ def test_social_adapters_browser_queue_graph_api_and_x_clip(tmp_path, monkeypatc
     monkeypatch.setattr(get_settings(), "instagram_business_id", "ig-456")
 
     posted_urls: list[str] = []
+    polled_urls: list[str] = []
+    ig_status = {"value": "FINISHED"}
 
     class FakeResp:
         def __init__(self, payload: dict):
@@ -145,7 +144,12 @@ def test_social_adapters_browser_queue_graph_api_and_x_clip(tmp_path, monkeypatc
             return FakeResp({"id": "ig_media_77"})
         return FakeResp({"id": "fb_post_55"})
 
+    def fake_get(self, url, **_kwargs):
+        polled_urls.append(url)
+        return FakeResp({"status_code": ig_status["value"]})
+
     monkeypatch.setattr("app.publishers.social_adapters.httpx.Client.post", fake_post)
+    monkeypatch.setattr("app.publishers.social_adapters.httpx.Client.get", fake_get)
 
     fb_res = MetaFacebookPublisher().publish(
         output,
@@ -155,7 +159,7 @@ def test_social_adapters_browser_queue_graph_api_and_x_clip(tmp_path, monkeypatc
     )
     assert fb_res.success is True
     assert fb_res.post_id == "fb_post_55"
-    assert any("graph.facebook.com/v21.0/page-123/videos" in u for u in posted_urls)
+    assert any("graph.facebook.com/v21.0/page-123/video_reels" in u for u in posted_urls)
 
     ig_res = MetaInstagramPublisher().publish(
         output,
@@ -173,7 +177,20 @@ def test_social_adapters_browser_queue_graph_api_and_x_clip(tmp_path, monkeypatc
     assert ig_res.success is True
     assert ig_res.post_id == "ig_media_77"
     assert any("graph.facebook.com/v21.0/ig-456/media" in u for u in posted_urls)
+    assert any("graph.facebook.com/v21.0/creation_99" in u for u in polled_urls)
     assert any("graph.facebook.com/v21.0/ig-456/media_publish" in u for u in posted_urls)
+
+    # IG container ERROR status fails cleanly without calling media_publish
+    ig_status["value"] = "ERROR"
+    posted_urls.clear()
+    ig_err = MetaInstagramPublisher().publish(
+        output,
+        {"instagram": {"caption": "Fail IG", "video_url": "https://cdn.example.com/reel.mp4"}},
+        dry_run=False,
+    )
+    assert ig_err.success is False
+    assert "ERROR" in (ig_err.error or "")
+    assert not any(u.endswith("/media_publish") for u in posted_urls)
 
 
 def test_commerce_settings_and_local_vs_public_url(session, create_channel, tmp_path, monkeypatch):
@@ -263,6 +280,35 @@ def test_distribution_api_endpoints(client, session, create_channel, tmp_path, m
     )
     session.commit()
 
+    # Disabled feature flag -> 403 on stage_queue=True and /mark-published
+    monkeypatch.setattr(get_settings(), "social_publish_enabled", False)
+    disabled_pkg = client.post(
+        "/api/distribution/package",
+        json={
+            "title": "Disabled Stage",
+            "content_kind": "3d_film",
+            "channel_id": ch["id"],
+            "stage_queue": True,
+        },
+    )
+    assert disabled_pkg.status_code == 403
+
+    disabled_mark = client.post(
+        "/api/distribution/mark-published",
+        json={"id": "x_20261229T120000Z_1"},
+    )
+    assert disabled_mark.status_code == 403
+
+    # Auth check when api_auth_token is configured
+    monkeypatch.setattr(get_settings(), "social_publish_enabled", True)
+    monkeypatch.setattr(get_settings(), "api_auth_token", "secret-token")
+    unauth_resp = client.post(
+        "/api/distribution/package",
+        json={"title": "Unauth", "content_kind": "3d_film", "channel_id": ch["id"]},
+    )
+    assert unauth_resp.status_code == 401
+    monkeypatch.setattr(get_settings(), "api_auth_token", "")
+
     pkg_resp = client.post(
         "/api/distribution/package",
         json={
@@ -278,25 +324,28 @@ def test_distribution_api_endpoints(client, session, create_channel, tmp_path, m
     assert pkg_resp.status_code == 200, pkg_resp.text
     pkg_data = pkg_resp.json()
     assert pkg_data["recommended_platforms"] == ["youtube", "facebook_blog", "x"]
-    assert len(pkg_data["staged_manifests"]) == 3
+    assert pkg_data["staged_manifests"] == []
     assert len(pkg_data["publish_record_ids"]) == 3
 
     q_resp = client.get("/api/distribution/queue")
     assert q_resp.status_code == 200
     q_data = q_resp.json()
     assert set(q_data["platform_counts"].keys()) == {"youtube", "facebook", "instagram", "x"}
-    assert q_data["platform_counts"]["youtube"]["queued"] == 1
-    assert q_data["platform_counts"]["facebook"]["queued"] == 1
-    assert q_data["platform_counts"]["x"]["queued"] == 1
-    assert len(q_data["queue_items"]) == 3
     assert q_data["offers_summary"] == {"total_offers": 1, "active_offers": 1, "total_clicks": 7}
     assert q_data["monetization_auto_inject"] is True
 
-    first_item = q_data["queue_items"][0]
+    bad_mark = client.post(
+        "/api/distribution/mark-published",
+        json={"id": "../bad-id"},
+    )
+    assert bad_mark.status_code == 422
+
+    first_rec_id = pkg_data["publish_record_ids"][0]
     mark_resp = client.post(
         "/api/distribution/mark-published",
         json={
-            "id": first_item["id"],
+            "id": f"x_20261229T120000Z_{first_rec_id}",
+            "publish_record_id": first_rec_id,
             "remote_url": "https://x.com/orbitreel/status/12345",
             "screenshot_path": "data/screenshots/x_12345.png",
         },
@@ -304,11 +353,7 @@ def test_distribution_api_endpoints(client, session, create_channel, tmp_path, m
     assert mark_resp.status_code == 200
     assert mark_resp.json()["status"] == "published"
 
-    q_after = client.get("/api/distribution/queue").json()
-    published_items = [i for i in q_after["queue_items"] if i["id"] == first_item["id"]]
-    assert published_items[0]["status"] == "published"
-    assert published_items[0]["remote_url"] == "https://x.com/orbitreel/status/12345"
-
     # Verify PublishRecord updated
     rec_rows = session.query(PublishRecord).filter(PublishRecord.status == "published").all()
     assert len(rec_rows) == 1
+    assert rec_rows[0].remote_url == "https://x.com/orbitreel/status/12345"

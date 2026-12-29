@@ -138,7 +138,6 @@ def test_physics_asmr_api_rule_and_studio_worker(
         studio, "get_aspect_profile", lambda _r: SimpleNamespace(width=360, height=640)
     )
     monkeypatch.setattr(studio, "render_physics_asmr", _fast_render_exact)
-    monkeypatch.setattr(studio, "is_channel_connected", lambda _cid: False)
 
     ch = session.get(Channel, ch_data["id"])
     assert ch is not None
@@ -149,7 +148,8 @@ def test_physics_asmr_api_rule_and_studio_worker(
         session_factory=sessionmaker(bind=engine, autoflush=False, expire_on_commit=False),
     )
     assert processed is not None
-    assert processed.status == ProjectStatus.APPROVED.value
+    # P1-3: FULL_AUTO must stop at AWAITING_REVIEW until Admin approves (no auto-publish)
+    assert processed.status == ProjectStatus.AWAITING_REVIEW.value
     assert processed.qa_report["score"] == 100
     assert processed.qa_report["editorial_safety_score"] == 100
     assert processed.audience_analysis["map_variant"] == "auto"
@@ -157,8 +157,7 @@ def test_physics_asmr_api_rule_and_studio_worker(
     assert processed.script_json["map_variant"] == "auto"
     assert processed.script_json["melody"] == "auto"
     pub = session.query(PublishRecord).filter(PublishRecord.project_id == proj.id).first()
-    assert pub is not None
-    assert pub.status == "scheduled"
+    assert pub is None
 
 
 def test_render_physics_asmr_v2_modes(tmp_path):

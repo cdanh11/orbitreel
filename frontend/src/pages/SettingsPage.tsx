@@ -16,12 +16,14 @@ import { Badge, Button, Card, Field, TextInput } from '../components/ui'
 import {
   getDailyDigest,
   getMaintenanceStatus,
+  getOrbitReelApiKey,
   getSchedulerApiKey,
   getYouTubeAuthUrl,
   getYouTubeStatus,
   listPublishersStatus,
   notifyDailyDigest,
   runMaintenanceNow,
+  setOrbitReelApiKey,
   setSchedulerApiKey,
   type DailyDigest,
   type MaintenanceStatus,
@@ -35,6 +37,7 @@ export function SettingsPage() {
   const toast = useToast()
   const { maskChannel, maskHandle } = useStealth()
   const { report, error, loading, reload } = useDoctor()
+  const [orbitKey, setOrbitKeyState] = useState(getOrbitReelApiKey())
   const [schedulerKey, setSchedulerKeyState] = useState(getSchedulerApiKey())
   const [digest, setDigest] = useState<DailyDigest | null>(null)
   const [ytStatus, setYtStatus] = useState<YouTubeOAuthStatus | null>(null)
@@ -60,6 +63,11 @@ export function SettingsPage() {
   useEffect(() => {
     void loadExtra()
   }, [loadExtra])
+
+  const handleOrbitKeyChange = (value: string) => {
+    setOrbitKeyState(value)
+    setOrbitReelApiKey(value)
+  }
 
   const handleSchedulerKeyChange = (value: string) => {
     setSchedulerKeyState(value)
@@ -334,26 +342,54 @@ export function SettingsPage() {
           ) : null}
         </Card>
 
-        {/* Scheduler API Key Card */}
+        {/* API Keys Card */}
         <Card>
           <div className="flex items-center gap-2">
             <IconSliders size={16} className="text-ai" />
-            <h2 className="text-base font-medium text-ink">Khóa API Lịch chạy</h2>
+            <h2 className="text-base font-medium text-ink">Khóa API (ORBITREEL_API_KEY &amp; Scheduler)</h2>
           </div>
           <p className="mt-1 mb-4 text-xs text-ink-dim">
-            Khóa này dùng để xác thực các API quản lý lịch chạy cổ điển (tạo, sửa, xoá, bật/tắt
-            scheduler). Để trống nếu chỉ vận hành nội bộ.
+            <code className="font-mono text-ink">ORBITREEL_API_KEY</code> tự động gắn vào header{' '}
+            <code className="font-mono text-accent">X-API-Key</code> cho các lệnh ghi (duyệt, đối soát, dọn đĩa, tạo ý tưởng).
           </p>
-          <Field label="X-Scheduler-Key" hint="Lưu tự động trong trình duyệt">
-            <TextInput
-              type="password"
-              value={schedulerKey}
-              onChange={(e) => handleSchedulerKeyChange(e.target.value)}
-              placeholder="Nhập khóa API..."
-            />
-          </Field>
+          <div className="space-y-3">
+            <Field label="ORBITREEL_API_KEY (X-API-Key)" hint="Lưu tại localStorage.orbitreel_api_key">
+              <TextInput
+                type="password"
+                value={orbitKey}
+                onChange={(e) => handleOrbitKeyChange(e.target.value)}
+                placeholder="Nhập ORBITREEL_API_KEY..."
+              />
+            </Field>
+            <Field label="X-Scheduler-Key" hint="Khóa lịch chạy cổ điển (tuỳ chọn)">
+              <TextInput
+                type="password"
+                value={schedulerKey}
+                onChange={(e) => handleSchedulerKeyChange(e.target.value)}
+                placeholder="Nhập khóa Scheduler..."
+              />
+            </Field>
+          </div>
         </Card>
       </div>
+
+      {/* Frozen Feature Flags */}
+      <Card className="mb-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-medium text-ink">Feature Flags · Phạm vi Cockpit YouTube JP/US</h2>
+            <p className="mt-0.5 text-xs text-ink-dim">
+              Các kênh phân phối phụ trợ đang được đóng băng để tập trung 100% vào mục tiêu YPP 2027.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge tone="neutral">Meta (FB / IG): Đang đóng băng</Badge>
+            <Badge tone="neutral">X (Twitter): Đang đóng băng</Badge>
+            <Badge tone="neutral">Commerce / Affiliate: Đang đóng băng</Badge>
+            <Badge tone="emerald">YouTube JP + US: Đang hoạt động</Badge>
+          </div>
+        </div>
+      </Card>
 
       {/* Vận hành 24/7 & Bảo trì Tự động */}
       <Card className="mb-6">

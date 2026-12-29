@@ -2,11 +2,10 @@
 
 import logging
 from contextlib import contextmanager
-from datetime import datetime, timedelta
+from datetime import UTC, datetime
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
-from apscheduler.triggers.date import DateTrigger
 
 from app.core.config import get_settings
 from app.core.db import SessionLocal
@@ -60,7 +59,7 @@ def start_scheduler() -> None:
     _add_daily_maintenance_job()
     _add_youtube_comments_sync_job()
     _add_weekly_evolution_job()
-    _add_autopilot_12h_jobs()
+    _add_daily_flow_50cr_prep_job()
 
 
 def _add_archival_job() -> None:
@@ -266,8 +265,8 @@ def _run_youtube_comments_sync_job() -> None:
 def compute_next_fire_time(cron: str) -> datetime | None:
     try:
         trigger = CronTrigger.from_crontab(cron, timezone="Asia/Ho_Chi_Minh")
-        next_run = trigger.get_next_fire_time(None, datetime.utcnow())
-        return next_run.replace(tzinfo=None) if next_run else None
+        next_run = trigger.get_next_fire_time(None, datetime.now(UTC))
+        return next_run.astimezone(UTC).replace(tzinfo=None) if next_run else None
     except Exception:
         return None
 
@@ -379,7 +378,7 @@ def _run_scheduled_job(schedule_id: int) -> None:
         log = ScheduleLog(
             schedule_id=schedule_id,
             status=ScheduleLogStatus.STARTED.value,
-            started_at=datetime.utcnow(),
+            started_at=datetime.now(UTC).replace(tzinfo=None),
         )
         session.add(log)
         session.commit()
@@ -403,19 +402,20 @@ def _run_scheduled_job(schedule_id: int) -> None:
         enqueue_job(job.id)
 
         # Update schedule last_run_at
-        schedule.last_run_at = datetime.utcnow()
+        now_utc = datetime.now(UTC)
+        schedule.last_run_at = now_utc.replace(tzinfo=None)
         # Calculate next run time from cron
         from apscheduler.triggers.cron import CronTrigger
 
         trigger = CronTrigger.from_crontab(schedule.cron, timezone="Asia/Ho_Chi_Minh")
-        next_run = trigger.get_next_fire_time(None, datetime.utcnow())
+        next_run = trigger.get_next_fire_time(None, now_utc)
         if next_run:
-            schedule.next_run_at = next_run.replace(tzinfo=None)
+            schedule.next_run_at = next_run.astimezone(UTC).replace(tzinfo=None)
         session.commit()
 
         # Mark log success
         log.status = ScheduleLogStatus.SUCCESS.value
-        log.finished_at = datetime.utcnow()
+        log.finished_at = datetime.now(UTC).replace(tzinfo=None)
         session.commit()
 
         logger.info("Schedule %s created job %s", schedule_id, job.id)
@@ -425,7 +425,7 @@ def _run_scheduled_job(schedule_id: int) -> None:
         if log:
             log.status = ScheduleLogStatus.FAILED.value
             log.error = str(e)
-            log.finished_at = datetime.utcnow()
+            log.finished_at = datetime.now(UTC).replace(tzinfo=None)
             session.commit()
     finally:
         session.close()
@@ -467,42 +467,59 @@ def _run_weekly_evolution_job() -> None:
         session.close()
 
 
-def _add_autopilot_12h_jobs() -> None:
+def _add_daily_flow_50cr_prep_job() -> None:
     if not _scheduler:
         return
     try:
-        trigger = CronTrigger(hour="8,20", minute=0, timezone="Asia/Ho_Chi_Minh")
+        from app.services.flow_prompt_studio import get_daily_autoprep_config
+
+        cfg = get_daily_autoprep_config()
+        if not cfg.daily_autoprep_enabled:
+            if _scheduler.get_job("system_daily_flow_50cr_prep"):
+                _scheduler.remove_job("system_daily_flow_50cr_prep")
+            return
+        trigger = CronTrigger(
+            hour=cfg.daily_prep_hour,
+            minute=cfg.daily_prep_minute,
+            timezone="Asia/Ho_Chi_Minh",
+        )
         _scheduler.add_job(
-            _run_autopilot_12h_job,
+            _run_daily_flow_50cr_prep_job,
             trigger=trigger,
-            id="system_autopilot_12h_asmr",
+            id="system_daily_flow_50cr_prep",
             replace_existing=True,
             max_instances=1,
         )
-        _scheduler.add_job(
-            _run_autopilot_12h_startup_catchup,
-            trigger=DateTrigger(run_date=datetime.now() + timedelta(seconds=15)),
-            id="system_autopilot_12h_startup_catchup",
-            replace_existing=True,
-            max_instances=1,
+        logger.info(
+            "Added daily Flow 50-credit prep job (%02d:%02d Asia/Ho_Chi_Minh)",
+            cfg.daily_prep_hour,
+            cfg.daily_prep_minute,
         )
-        logger.info("Added 12h ASMR autopilot job (08:00 & 20:00 Asia/Ho_Chi_Minh + startup catch-up)")
     except Exception as exc:
-        logger.error("Failed to add 12h autopilot jobs: %s", exc)
+        logger.error("Failed to add daily Flow 50-credit prep job: %s", exc)
 
 
-def _run_autopilot_12h_job() -> None:
-    from app.services.autopilot_12h import run_asmr_batch
-
-    res = run_asmr_batch(force=False)
-    logger.info("Autopilot 12h scheduled run finished: %s", res.get("status") or res.get("reason"))
+def sync_daily_flow_prep_job() -> None:
+    """Re-register or remove the daily Flow 50-credit prep job after config changes."""
+    _add_daily_flow_50cr_prep_job()
 
 
-def _run_autopilot_12h_startup_catchup() -> None:
-    from app.services.autopilot_12h import maybe_run_startup_catchup
+def _run_daily_flow_50cr_prep_job() -> None:
+    """Chuẩn bị sẵn gói prompt 50 credit hôm nay trên /flow-studio (không auto-upload)."""
+    from app.services.flow_prompt_studio import get_daily_autoprep_config, run_daily_50cr_prep
 
-    res = maybe_run_startup_catchup()
-    logger.info("Autopilot 12h startup catch-up finished: %s", res.get("status") or res.get("reason"))
+    try:
+        cfg = get_daily_autoprep_config()
+        if not cfg.daily_autoprep_enabled:
+            return
+        res = run_daily_50cr_prep(force=False, notify=True)
+        logger.info(
+            "Daily Flow 50-credit prep finished: created=%s reason=%s",
+            res.get("created"),
+            res.get("reason"),
+        )
+    except Exception as exc:
+        logger.exception("Daily Flow 50-credit prep failed: %s", exc)
 
 
 @contextmanager

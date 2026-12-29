@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 from datetime import UTC, datetime, timedelta
@@ -17,6 +18,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.core.db import SessionLocal
 from app.models import (
     Channel,
     ChannelComment,
@@ -107,7 +109,7 @@ def _load_credentials(channel_id: int) -> Credentials | None:
         return None
 
 
-def build_auth_url(channel_id: int) -> str:
+def build_auth_url(channel_id: int, state: str | None = None) -> str:
     """Build Google OAuth2 authorization URL for connecting a YouTube channel."""
     secrets = _client_secrets_path()
     if not secrets.exists():
@@ -125,7 +127,7 @@ def build_auth_url(channel_id: int) -> str:
         access_type="offline",
         include_granted_scopes="true",
         prompt="consent",
-        state=str(channel_id),
+        state=state or str(channel_id),
     )
     verifier = getattr(flow, "code_verifier", None)
     if verifier:
@@ -248,6 +250,13 @@ class YouTubePublisher(SocialPublisherBase):
             scheduled_publish_at=social_meta.get("_scheduled_publish_at"),
             thumbnail_path=getattr(output, "thumbnail_path", None),
             dry_run=bool(social_meta.get("_dry_run", False)),
+            contains_synthetic_media=bool(
+                yt_meta.get(
+                    "contains_synthetic_media",
+                    getattr(output, "contains_synthetic_media", False),
+                )
+            ),
+            content_sha256=getattr(output, "content_sha256", None),
         )
 
 
@@ -281,6 +290,43 @@ def _is_youtube_short(output: Any, video_path: Path) -> bool:
     return bool(is_vertical and 0 < duration_s <= 65.0)
 
 
+def _compute_file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _find_existing_publish_record(
+    channel_id: int,
+    content_sha256: str,
+    session: Session | None = None,
+) -> PublishRecord | None:
+    """Return existing non-failed/non-simulated PublishRecord for (channel_id, content_sha256)."""
+    if not content_sha256 or not hasattr(PublishRecord, "content_sha256"):
+        return None
+
+    def _query(db: Session) -> PublishRecord | None:
+        return db.scalar(
+            select(PublishRecord).where(
+                PublishRecord.channel_id == channel_id,
+                PublishRecord.platform == "youtube",
+                PublishRecord.content_sha256 == content_sha256,
+                PublishRecord.status.notin_(("failed", "simulated")),
+            )
+        )
+
+    if session is not None:
+        return _query(session)
+    try:
+        with SessionLocal() as db:
+            return _query(db)
+    except Exception as exc:
+        logger.debug("Bỏ qua kiểm tra trùng lặp content_sha256: %s", exc)
+        return None
+
+
 def upload_scheduled_video(
     channel: Channel,
     output: Any,
@@ -290,9 +336,22 @@ def upload_scheduled_video(
     scheduled_publish_at: datetime | None,
     thumbnail_path: str | Path | None = None,
     dry_run: bool = False,
+    contains_synthetic_media: bool = False,
+    content_sha256: str | None = None,
+    session: Session | None = None,
 ) -> PublishResult:
     """Upload a video to YouTube as scheduled private (with publishAt) or simulate in dry_run."""
     publish_at_iso = _to_yt_iso_utc(scheduled_publish_at)
+    video_path = Path(str(getattr(output, "path", "") or ""))
+    resolved_sha256 = (
+        content_sha256
+        or getattr(output, "content_sha256", None)
+        or (_compute_file_sha256(video_path) if video_path.is_file() else None)
+    )
+    resolved_synthetic = bool(
+        contains_synthetic_media or getattr(output, "contains_synthetic_media", False)
+    )
+
     if dry_run:
         return PublishResult(
             success=True,
@@ -305,10 +364,29 @@ def upload_scheduled_video(
             ),
             raw={
                 "dry_run": True,
+                "status": "simulated",
                 "scheduled_publish_at": publish_at_iso,
                 "title": title[:100],
+                "content_sha256": resolved_sha256,
+                "contains_synthetic_media": resolved_synthetic,
             },
         )
+
+    if resolved_sha256:
+        existing = _find_existing_publish_record(channel.id, resolved_sha256, session=session)
+        if existing is not None:
+            return PublishResult(
+                success=False,
+                platform="youtube",
+                post_id=existing.remote_video_id,
+                post_url=existing.remote_url,
+                error=f"Video đã tồn tại trên kênh (content_sha256={resolved_sha256})",
+                raw={
+                    "duplicate": True,
+                    "existing_record_id": existing.id,
+                    "content_sha256": resolved_sha256,
+                },
+            )
 
     creds = _load_credentials(channel.id)
     if creds is None:
@@ -318,7 +396,6 @@ def upload_scheduled_video(
             error="Kênh chưa kết nối YouTube OAuth",
         )
 
-    video_path = Path(str(getattr(output, "path", "") or ""))
     if not video_path.is_file():
         return PublishResult(
             success=False,
@@ -330,6 +407,7 @@ def upload_scheduled_video(
     status_obj: dict[str, Any] = {
         "privacyStatus": "private",
         "selfDeclaredMadeForKids": False,
+        "containsSyntheticMedia": resolved_synthetic,
     }
     if publish_at_iso:
         status_obj["publishAt"] = publish_at_iso
@@ -356,8 +434,11 @@ def upload_scheduled_video(
         media = MediaFileUpload(str(video_path), chunksize=4 * 1024 * 1024, resumable=True)
         request = youtube.videos().insert(part="snippet,status", body=body, media_body=media)
         response: dict[str, Any] | None = None
+        upload_session_uri: str | None = None
         while response is None:
             _status, response = request.next_chunk()
+            if not upload_session_uri:
+                upload_session_uri = getattr(request, "resumable_uri", None)
 
         video_id = str((response or {}).get("id") or "")
         if not video_id:
@@ -389,6 +470,10 @@ def upload_scheduled_video(
         raw_payload = dict(response or {})
         raw_payload["is_short"] = is_short
         raw_payload["thumbnail_skipped_for_short"] = thumb_skipped_for_short
+        raw_payload["content_sha256"] = resolved_sha256
+        raw_payload["contains_synthetic_media"] = resolved_synthetic
+        if upload_session_uri:
+            raw_payload["upload_session_uri"] = upload_session_uri
 
         return PublishResult(
             success=True,

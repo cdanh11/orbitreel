@@ -1,5 +1,6 @@
 """Tests for Google Drive archival service, outputs archival API, and publisher base."""
 
+import hashlib
 import json
 from datetime import datetime, timedelta
 from types import SimpleNamespace
@@ -151,6 +152,19 @@ def test_archive_success_updates_db_and_deletes_only_mp4(session, tmp_path, monk
             return SimpleNamespace(
                 returncode=0,
                 stdout=json.dumps({"id": "drive_file_123"}),
+                stderr="",
+            )
+        if cmd[1:3] == ["readonly", "info"]:
+            assert cmd[3] == "drive_file_123"
+            return SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps(
+                    {
+                        "id": "drive_file_123",
+                        "size": str(len(b"video-bytes")),
+                        "md5Checksum": hashlib.md5(b"video-bytes").hexdigest(),
+                    }
+                ),
                 stderr="",
             )
         if cmd[1:3] == ["readonly", "url"]:

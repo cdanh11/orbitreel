@@ -12,8 +12,10 @@ from sqlalchemy.orm import Session
 
 from app.api.routes.jobs import JobCreate, JobOut, create_job
 from app.core.db import get_session
+from app.core.security import require_api_key
 from app.models import Channel, Clip, Output, OutputStatus
 from app.services.archival import archive_expired_outputs, get_archival_status
+from app.services.maintenance import cleanup_intermediate_media, get_disk_usage_report
 
 router = APIRouter(prefix="/outputs", tags=["outputs"])
 
@@ -92,6 +94,16 @@ def trigger_archive_expired(
     session: Session = Depends(get_session),
 ) -> dict[str, Any]:
     return archive_expired_outputs(session, retention_days=retention_days, dry_run=dry_run)
+
+
+@router.get("/disk-usage")
+def outputs_disk_usage() -> dict[str, Any]:
+    return get_disk_usage_report()
+
+
+@router.post("/cleanup-disk", dependencies=[Depends(require_api_key)])
+def outputs_cleanup_disk() -> dict[str, Any]:
+    return cleanup_intermediate_media(dry_run=False)
 
 
 @router.get("", response_model=OutputsListResponse)

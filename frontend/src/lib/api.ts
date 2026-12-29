@@ -1,6 +1,7 @@
 const BASE = '/api'
 
 const SCHEDULER_KEY_KEY = 'scheduler_api_key'
+const ORBITREEL_API_KEY_KEY = 'orbitreel_api_key'
 
 export function getSchedulerApiKey(): string {
   return localStorage.getItem(SCHEDULER_KEY_KEY) || ''
@@ -8,6 +9,21 @@ export function getSchedulerApiKey(): string {
 
 export function setSchedulerApiKey(key: string): void {
   localStorage.setItem(SCHEDULER_KEY_KEY, key)
+}
+
+export function getOrbitReelApiKey(): string {
+  if (typeof localStorage === 'undefined') return ''
+  return localStorage.getItem(ORBITREEL_API_KEY_KEY) || ''
+}
+
+export function setOrbitReelApiKey(key: string): void {
+  if (typeof localStorage === 'undefined') return
+  const trimmed = key.trim()
+  if (trimmed) {
+    localStorage.setItem(ORBITREEL_API_KEY_KEY, trimmed)
+  } else {
+    localStorage.removeItem(ORBITREEL_API_KEY_KEY)
+  }
 }
 
 export class ApiError extends Error {
@@ -21,7 +37,19 @@ export class ApiError extends Error {
 }
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(BASE + path, init)
+  const apiKey = getOrbitReelApiKey()
+  let requestInit = init
+  if (apiKey) {
+    const headers = new Headers(init?.headers)
+    if (!headers.has('X-API-Key')) {
+      headers.set('X-API-Key', apiKey)
+    }
+    requestInit = {
+      ...init,
+      headers,
+    }
+  }
+  const res = await fetch(BASE + path, requestInit)
   if (!res.ok) {
     throw new ApiError(res.status, await res.text())
   }
@@ -1635,6 +1663,118 @@ export interface LiveTrackerGeoItem {
   share_pct: number
 }
 
+export interface AnalyticsRetention {
+  average_view_duration_s: number
+  average_view_percentage: number
+  source?: string
+}
+
+export interface Ypp2027DecisionGate6w {
+  shorts_retention_target: number
+  long_retention_target: number
+  subs_per_1k_views_target: number
+  current_avg_view_percentage?: number
+  current_shorts_retention?: number
+  current_long_retention?: number
+  current_subs_per_1k_views?: number
+}
+
+export interface Ypp2027Progress {
+  fan_funding_subs_target: number
+  full_subs_target: number
+  watch_hours_target: number
+  shorts_views_90d_target: number
+  current_subs?: number
+  current_watch_hours?: number
+  current_shorts_views_90d?: number
+  fan_funding_subs_pct?: number
+  full_subs_pct?: number
+  watch_hours_pct?: number
+  shorts_views_90d_pct?: number
+  decision_gate_6w?: Ypp2027DecisionGate6w
+}
+
+export interface SystemAlertItem {
+  id: number
+  severity: 'info' | 'warning' | 'error' | 'critical' | string
+  category: string
+  title: string
+  detail: string
+  resolved: boolean
+  resolved_at?: string | null
+  created_at: string
+}
+
+export interface DiskUsageDirectory {
+  path: string
+  bytes: number
+  mb: number
+  gb: number
+}
+
+export interface DiskUsageReport {
+  disk_cap_gb: number
+  total_bytes: number
+  total_mb: number
+  total_gb: number
+  usage_pct: number
+  over_cap: boolean
+  directories: Record<string, DiskUsageDirectory>
+}
+
+export interface DiskCleanupResult {
+  removed_files: number
+  freed_bytes: number
+  preserved_final_count?: number
+  by_root?: Record<string, { removed_files: number; freed_bytes: number }>
+  disk_usage?: DiskUsageReport
+}
+
+export interface CreativeIdeaSource {
+  title?: string
+  url?: string
+  note?: string
+}
+
+export interface CreativeIdeaItem {
+  id: number
+  channel_id: number
+  pillar: 'probability_visual' | 'algorithm_race' | 'what_if_physics' | string
+  title: string
+  hook_question: string
+  hypothesis: string
+  simulation_spec_json: Record<string, unknown>
+  sources_json: Array<string | CreativeIdeaSource>
+  brand_safety_score: number
+  status: string
+  created_at?: string
+  updated_at?: string
+}
+
+export interface CreativeIdeaCreateInput {
+  channel_id: number
+  pillar: string
+  title: string
+  hook_question: string
+  hypothesis?: string
+  simulation_spec_json?: Record<string, unknown>
+  sources_json: Array<string | CreativeIdeaSource>
+}
+
+export interface ProductionJobSummary {
+  total_projects?: number
+  awaiting_review?: number
+  approved?: number
+  rejected?: number
+  running?: number
+  queued?: number
+  failed?: number
+  done?: number
+  published_count?: number
+  active_leases?: number
+  needs_reconcile?: number
+}
+
 export interface LiveTrackerChannel {
   channel_id: number
   name: string
@@ -1650,6 +1790,10 @@ export interface LiveTrackerChannel {
   top_video_views: number
   top_geographies?: LiveTrackerGeoItem[]
   target_market_share_pct?: number
+  retention?: AnalyticsRetention
+  average_view_duration_s?: number
+  average_view_percentage?: number
+  ypp_2027?: Ypp2027Progress
 }
 
 export interface LiveTrackerVideo {
@@ -1704,10 +1848,72 @@ export interface YoutubeLiveTrackerResponse {
   category_performance: LiveTrackerCategory[]
   recommendations: LiveTrackerRecommendation[]
   pipeline_progress: LiveTrackerPipeline
+  active_alerts?: SystemAlertItem[]
+  disk_usage?: DiskUsageReport
+  job_summary?: ProductionJobSummary
+  ypp_2027?: Ypp2027Progress
 }
 
 export const getYoutubeLiveTracker = (refresh = false) =>
   api<YoutubeLiveTrackerResponse>(`/youtube/live-tracker${refresh ? '?refresh=true' : ''}`)
+
+export interface YouTubeReconcileResult {
+  total_channels?: number
+  total_fetched?: number
+  created?: number
+  updated?: number
+  results?: Array<Record<string, unknown>>
+}
+
+export const reconcileYouTube = () =>
+  api<YouTubeReconcileResult>('/youtube/reconcile', { method: 'POST' })
+
+export const getSystemAlerts = async (): Promise<SystemAlertItem[]> => {
+  const res = await api<{ items?: SystemAlertItem[]; total?: number } | SystemAlertItem[]>('/alerts')
+  return Array.isArray(res) ? res : (res.items ?? [])
+}
+
+export const resolveSystemAlert = (id: number) =>
+  api<SystemAlertItem>(`/alerts/${id}/resolve`, { method: 'POST' })
+
+export const getDiskUsage = () => api<DiskUsageReport>('/outputs/disk-usage')
+
+export const cleanupIntermediateDisk = () =>
+  api<DiskCleanupResult>('/outputs/cleanup-disk', { method: 'POST' })
+
+export const getResearchIdeas = async (channelId?: number): Promise<CreativeIdeaItem[]> => {
+  const res = await api<{ items?: CreativeIdeaItem[]; total?: number } | CreativeIdeaItem[]>(
+    `/research/ideas${channelId ? `?channel_id=${channelId}` : ''}`,
+  )
+  return Array.isArray(res) ? res : (res.items ?? [])
+}
+
+export const createResearchIdea = (input: CreativeIdeaCreateInput) =>
+  api<CreativeIdeaItem>('/research/ideas', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+
+export interface PromoteResearchIdeaResponse {
+  idea?: CreativeIdeaItem
+  project?: ProductionProject
+  project_id?: number
+}
+
+export const promoteResearchIdea = async (ideaId: number): Promise<ProductionProject> => {
+  const res = await api<PromoteResearchIdeaResponse | ProductionProject>(
+    `/research/ideas/${ideaId}/promote`,
+    { method: 'POST' },
+  )
+  if ('project' in res && res.project) {
+    return res.project
+  }
+  if ('project_id' in res && typeof res.project_id === 'number' && !('id' in res)) {
+    return { ...(res as unknown as ProductionProject), id: res.project_id }
+  }
+  return res as ProductionProject
+}
 
 export interface Autopilot12hStatus {
   enabled: boolean
@@ -1790,5 +1996,275 @@ export const toggleCommerceAutoInject = (enabled: boolean) =>
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ monetization_auto_inject: enabled }),
+  })
+
+export type FlowActionType = 'veo_i2v' | 'veo_extend_chain' | 'local_sim_cutaway'
+export type FlowFormatMode = 'short_3d' | 'hybrid_longform'
+export type FlowScheduleSlot = 'daily_50cr' | 'weekend_longform' | 'adhoc'
+export type FlowChannelRotation = 'alternate' | 'US' | 'JP'
+export type FlowVerdict = 'STRONG_GO' | 'REVISE' | 'REJECT'
+
+export interface FlowArchetypeInfo {
+  id: string
+  label: string
+  description: string
+  ideal_for: string
+}
+
+export interface FlowResearchSignal {
+  signal_id: string
+  source: 'youtube_outlier' | 'google_trends' | 'reddit_community' | 'channel_memory'
+  market_region: 'US' | 'JP'
+  title: string
+  summary: string
+  url: string
+  query: string
+  views: number
+  subscribers: number
+  outlier_ratio: number
+  views_per_day: number
+  engagement_rate: number
+  published_at: string
+}
+
+export interface FlowTopicCandidate {
+  topic_id: string
+  market_region: 'US' | 'JP'
+  archetype: string
+  archetype_label: string
+  title: string
+  hook_question: string
+  logline: string
+  character_name: string
+  character_role: string
+  character_visual: string
+  location_1_name: string
+  location_1_lighting: string
+  location_2_name: string
+  location_2_lighting: string
+  sequel_hook: string
+  recommended_format: FlowFormatMode
+  evidence_refs: string[]
+  verdict: FlowVerdict
+  overall_score: number
+  hook_2s_score: number
+  retention_replay_score: number
+  veo_feasibility_score: number
+  series_potential_score: number
+  audience_fit_score: number
+  brand_safety_score: number
+  policy_flags: string[]
+  strengths: string[]
+  weaknesses: string[]
+  veo_risks: string[]
+  improvement_tip: string
+  evidence_alignment: string
+  verdict_rationale: string
+  evaluator_unit: string
+  evaluated_at: string
+  why_it_works: string
+}
+
+export interface FlowTopicResearchReport {
+  status: 'ok' | 'unavailable'
+  status_message: string
+  market_region: 'US' | 'JP'
+  researched_at: string
+  evaluator_unit: string
+  source_status: Record<string, string>
+  raw_signals: FlowResearchSignal[]
+  approved_candidates: FlowTopicCandidate[]
+  rejected_candidates: FlowTopicCandidate[]
+  candidates: FlowTopicCandidate[]
+  archetypes: FlowArchetypeInfo[]
+}
+
+export interface FlowDailyAutoprepConfig {
+  daily_autoprep_enabled: boolean
+  daily_prep_hour: number
+  daily_prep_minute: number
+  channel_rotation: FlowChannelRotation
+  preferred_archetype: string
+  use_ai_discovery: boolean
+  last_daily_prep_date: string | null
+  last_daily_region: 'US' | 'JP' | null
+}
+
+export interface FlowRunDailyResponse {
+  created: boolean
+  reason: string
+  detail?: string
+  today_date: string
+  pack: FlowSeriesPack | null
+}
+
+export interface FlowCharacterAnchor {
+  name: string
+  role: string
+  ref_tag: string
+  immutable_descriptor: string
+  image_prompt: string
+  negative_prompt: string
+}
+
+export interface FlowLocationAnchor {
+  id: string
+  name: string
+  ref_tag: string
+  lighting_palette: string
+  image_prompt: string
+}
+
+export interface FlowUsageStep {
+  step_number: number
+  title: string
+  detail: string
+  tip: string
+}
+
+export interface FlowScenePrompt {
+  scene_number: number
+  chapter: string
+  title: string
+  duration_s: number
+  credit_cost: number
+  flow_action_type: FlowActionType
+  required_refs: string[]
+  location_ref_id: string
+  keyframe_prompt: string
+  flow_video_prompt: string
+  camera_motion: string
+  continuity_note: string
+  narration_script: string
+  completed: boolean
+}
+
+export interface FlowSeriesPack {
+  id: string
+  week_label: string
+  episode_number: number
+  channel_id: number
+  market_region: 'US' | 'JP'
+  language: 'en-US' | 'ja'
+  aspect_ratio: '9:16' | '16:9'
+  format_mode: FlowFormatMode
+  series_slug: string
+  title: string
+  logline: string
+  credit_estimate: number
+  flow_clip_count: number
+  contains_synthetic_media: boolean
+  generation_source: 'curated_template' | 'gemini'
+  schedule_slot: FlowScheduleSlot
+  target_date: string
+  archetype: string
+  topic_score: number
+  verdict: string
+  evaluator_unit: string
+  sequel_hook: string
+  created_at: string
+  character_anchor: FlowCharacterAnchor
+  location_anchors: FlowLocationAnchor[]
+  usage_guide: FlowUsageStep[]
+  scenes: FlowScenePrompt[]
+}
+
+export interface FlowCreditBudget {
+  daily_limit: number
+  monthly_reserve_limit: number
+  veo_clip_cost: number
+  planned_credits_this_week: number
+  completed_credits_this_week: number
+  active_packs_count: number
+  today_date: string
+  today_daily_pack_id: string | null
+  today_daily_region: 'US' | 'JP' | null
+  today_daily_planned_credits: number
+  today_daily_completed_credits: number
+  today_daily_done: boolean
+  month_label: string
+  month_longform_planned_credits: number
+  month_longform_completed_credits: number
+  month_longform_packs_count: number
+}
+
+export interface FlowSeriesListResponse {
+  items: FlowSeriesPack[]
+  total: number
+  budget: FlowCreditBudget
+  autoprep: FlowDailyAutoprepConfig
+  archetypes: FlowArchetypeInfo[]
+  default_usage_guide: FlowUsageStep[]
+}
+
+export const getFlowSeriesList = (marketRegion?: 'US' | 'JP') => {
+  const qs = marketRegion ? `?market_region=${encodeURIComponent(marketRegion)}` : ''
+  return api<FlowSeriesListResponse>(`/flow-studio/series${qs}`)
+}
+
+export const generateFlowSeries = (payload: {
+  market_region: 'US' | 'JP'
+  format_mode: FlowFormatMode
+  theme_hint?: string
+  use_ai?: boolean
+  archetype?: string
+  schedule_slot?: FlowScheduleSlot
+  topic_candidate?: FlowTopicCandidate
+}) =>
+  api<FlowSeriesPack>('/flow-studio/series/generate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+
+export const discoverFlowTopics = (payload: {
+  market_region: 'US' | 'JP'
+  archetype?: string
+  format_mode: FlowFormatMode
+  keyword?: string
+  limit?: number
+}) =>
+  api<FlowTopicResearchReport>('/flow-studio/topics/discover', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+
+export const evaluateCustomFlowTopic = (payload: {
+  title: string
+  market_region: 'US' | 'JP'
+  format_mode: FlowFormatMode
+  notes?: string
+}) =>
+  api<FlowTopicCandidate>('/flow-studio/topics/evaluate-custom', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+
+export const updateFlowAutoprepConfig = (payload: Partial<FlowDailyAutoprepConfig>) =>
+  api<FlowDailyAutoprepConfig>('/flow-studio/autoprep', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+
+export const runDailyFlowPrepNow = (force = false) =>
+  api<FlowRunDailyResponse>('/flow-studio/autoprep/run-today', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ force }),
+  })
+
+export const toggleFlowSceneDone = (packId: string, sceneNumber: number, completed: boolean) =>
+  api<FlowSeriesPack>(`/flow-studio/series/${encodeURIComponent(packId)}/scenes/${sceneNumber}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ completed }),
+  })
+
+export const deleteFlowSeries = (packId: string) =>
+  api<{ deleted: boolean; id: string }>(`/flow-studio/series/${encodeURIComponent(packId)}`, {
+    method: 'DELETE',
   })
 

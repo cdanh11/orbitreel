@@ -7,6 +7,7 @@ import logging
 import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
@@ -19,11 +20,15 @@ from app.ai.scripter import generate_comment_reply
 from app.api.routes.mcn import PublishQueueItemOut
 from app.core.config import get_settings
 from app.core.db import get_session
+from app.core.security import issue_oauth_state, require_api_key, verify_oauth_state
 from app.models import (
     Channel,
     ChannelComment,
+    ChannelMetricSnapshot,
+    Job,
     Output,
     ProductionProject,
+    ProjectStatus,
     PublishRecord,
 )
 from app.publishers.youtube import (
@@ -37,7 +42,10 @@ from app.publishers.youtube import (
     sync_channel_metrics,
     upload_scheduled_video,
 )
+from app.services.alerts import list_active_alerts
+from app.services.maintenance import get_disk_usage_report
 from app.services.mcn import compute_next_golden_slot
+from app.services.youtube_reconcile import reconcile_channel_uploads
 
 router = APIRouter(prefix="/youtube", tags=["youtube"])
 
@@ -119,6 +127,11 @@ def youtube_auth_url(channel_id: int, session: Session = Depends(get_session)) -
         url = build_auth_url(channel_id)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    csrf_state = issue_oauth_state(channel_id)
+    parsed = urlparse(url)
+    qs = parse_qs(parsed.query, keep_blank_values=True)
+    qs["state"] = [csrf_state]
+    url = urlunparse(parsed._replace(query=urlencode(qs, doseq=True)))
     return {"url": url, "auth_url": url}
 
 
@@ -129,10 +142,9 @@ def youtube_oauth_callback(
     state: str = Query(...),
     session: Session = Depends(get_session),
 ) -> Any:
-    try:
-        channel_id = int(state)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail="state channel_id không hợp lệ") from exc
+    channel_id = verify_oauth_state(state)
+    if channel_id is None:
+        raise HTTPException(status_code=422, detail="OAuth state không hợp lệ hoặc đã hết hạn")
 
     channel = session.get(Channel, channel_id)
     if channel is None:
@@ -193,7 +205,7 @@ def youtube_oauth_callback(
     return result
 
 
-@router.post("/sync")
+@router.post("/sync", dependencies=[Depends(require_api_key)])
 def sync_youtube(
     channel_id: int | None = Query(None),
     session: Session = Depends(get_session),
@@ -229,7 +241,11 @@ def sync_youtube(
     }
 
 
-@router.post("/publish/{project_id}", response_model=PublishQueueItemOut)
+@router.post(
+    "/publish/{project_id}",
+    response_model=PublishQueueItemOut,
+    dependencies=[Depends(require_api_key)],
+)
 def publish_project_to_youtube(
     project_id: int,
     payload: PublishToYouTubeRequest | None = None,
@@ -238,6 +254,11 @@ def publish_project_to_youtube(
     project = session.get(ProductionProject, project_id)
     if project is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy dự án")
+    if project.status != ProjectStatus.APPROVED.value:
+        raise HTTPException(
+            status_code=422,
+            detail="Dự án phải ở trạng thái approved trước khi xuất bản",
+        )
     if not project.output_id:
         raise HTTPException(status_code=422, detail="Dự án chưa có video thành phẩm để xuất bản")
     output = session.get(Output, project.output_id)
@@ -246,6 +267,20 @@ def publish_project_to_youtube(
     channel = session.get(Channel, project.channel_id)
     if channel is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy kênh")
+
+    existing = session.scalar(
+        select(PublishRecord).where(
+            PublishRecord.channel_id == channel.id,
+            PublishRecord.output_id == output.id,
+            PublishRecord.platform == "youtube",
+            PublishRecord.status.in_(("scheduled", "published", "simulated")),
+        )
+    )
+    if existing is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="Video này đã được xuất bản hoặc lên lịch trên kênh này",
+        )
 
     settings = get_settings()
     req = payload or PublishToYouTubeRequest()
@@ -290,7 +325,7 @@ def publish_project_to_youtube(
         title=title[:300],
         visibility="scheduled",
         scheduled_publish_at=scheduled_dt,
-        status="scheduled" if pub_res.success else "failed",
+        status=("simulated" if dry_run else "scheduled") if pub_res.success else "failed",
         error=pub_res.error,
     )
     session.add(rec)
@@ -318,7 +353,7 @@ def list_comments(
     return [_to_comment_out(c, session) for c in rows]
 
 
-@router.post("/comments/sync")
+@router.post("/comments/sync", dependencies=[Depends(require_api_key)])
 def sync_comments(
     channel_id: int | None = Query(None),
     session: Session = Depends(get_session),
@@ -348,7 +383,11 @@ def sync_comments(
     }
 
 
-@router.post("/comments/{comment_id}/suggest-reply", response_model=ChannelCommentOut)
+@router.post(
+    "/comments/{comment_id}/suggest-reply",
+    response_model=ChannelCommentOut,
+    dependencies=[Depends(require_api_key)],
+)
 def suggest_comment_reply(
     comment_id: int,
     session: Session = Depends(get_session),
@@ -372,7 +411,11 @@ def suggest_comment_reply(
     return _to_comment_out(comment, session)
 
 
-@router.post("/comments/{comment_id}/reply", response_model=ChannelCommentOut)
+@router.post(
+    "/comments/{comment_id}/reply",
+    response_model=ChannelCommentOut,
+    dependencies=[Depends(require_api_key)],
+)
 def send_comment_reply(
     comment_id: int,
     payload: ReplyCommentRequest,
@@ -397,7 +440,11 @@ def send_comment_reply(
     return _to_comment_out(comment, session)
 
 
-@router.post("/comments/{comment_id}/ignore", response_model=ChannelCommentOut)
+@router.post(
+    "/comments/{comment_id}/ignore",
+    response_model=ChannelCommentOut,
+    dependencies=[Depends(require_api_key)],
+)
 def ignore_comment(comment_id: int, session: Session = Depends(get_session)) -> ChannelCommentOut:
     comment = session.get(ChannelComment, comment_id)
     if comment is None:
@@ -452,7 +499,9 @@ def _classify_video_category(title: str) -> str:
     return "Other"
 
 
-def _fetch_channel_top_geographies(creds: Any, target_region: str) -> tuple[list[dict[str, Any]], float]:
+def _fetch_channel_top_geographies(
+    creds: Any, target_region: str
+) -> tuple[list[dict[str, Any]], float]:
     """Query YouTube Analytics API v2 for 90-day country view breakdown."""
     try:
         yta = build("youtubeAnalytics", "v2", credentials=creds)
@@ -493,15 +542,223 @@ def _fetch_channel_top_geographies(creds: Any, target_region: str) -> tuple[list
         return [], 0.0
 
 
+def _fetch_channel_retention_metrics(creds: Any) -> dict[str, float]:
+    """Query YouTube Analytics API v2 for 90-day averageViewDuration & averageViewPercentage."""
+    try:
+        yta = build("youtubeAnalytics", "v2", credentials=creds)
+        end_dt = datetime.now(UTC).date()
+        start_dt = end_dt - timedelta(days=90)
+        rep = (
+            yta.reports()
+            .query(
+                ids="channel==MINE",
+                startDate=start_dt.isoformat(),
+                endDate=end_dt.isoformat(),
+                metrics="averageViewDuration,averageViewPercentage",
+            )
+            .execute()
+        )
+        rows = rep.get("rows") or []
+        if rows and len(rows[0]) >= 2:
+            return {
+                "average_view_duration_s": round(float(rows[0][0] or 0.0), 2),
+                "average_view_percentage": round(float(rows[0][1] or 0.0), 2),
+            }
+        return {"average_view_duration_s": 0.0, "average_view_percentage": 0.0}
+    except Exception as exc:
+        logger.warning("Analytics retention metrics unavailable: %s", exc)
+        return {"average_view_duration_s": 0.0, "average_view_percentage": 0.0}
+
+
+def _build_ypp_2027_progress(
+    subscribers: int,
+    watch_hours_365d: float,
+    shorts_views_90d: int,
+    avg_view_percentage: float,
+    total_views: int,
+) -> dict[str, Any]:
+    return {
+        "fan_funding_subs_target": 500,
+        "full_subs_target": 1000,
+        "watch_hours_target": 8000,
+        "shorts_views_90d_target": 20000000,
+        "current_subs": subscribers,
+        "current_watch_hours": round(watch_hours_365d, 2),
+        "current_shorts_views_90d": shorts_views_90d,
+        "fan_funding_subs_pct": round(min(100.0, (subscribers / 500.0) * 100.0), 1),
+        "full_subs_pct": round(min(100.0, (subscribers / 1000.0) * 100.0), 1),
+        "watch_hours_pct": round(min(100.0, (watch_hours_365d / 8000.0) * 100.0), 1),
+        "shorts_views_90d_pct": round(min(100.0, (shorts_views_90d / 20000000.0) * 100.0), 2),
+        "decision_gate_6w": {
+            "shorts_retention_target": 70,
+            "long_retention_target": 35,
+            "subs_per_1k_views_target": 5,
+            "current_avg_view_percentage": round(avg_view_percentage, 2),
+            "current_subs_per_1k_views": (
+                round(subscribers / (total_views / 1000.0), 2) if total_views > 0 else 0.0
+            ),
+        },
+    }
+
+
+def _build_db_pipeline_progress(session: Session) -> dict[str, Any]:
+    proj_rows = session.execute(
+        select(ProductionProject.status, func.count(ProductionProject.id)).group_by(
+            ProductionProject.status
+        )
+    ).all()
+    projects_by_status = {str(s): int(c) for s, c in proj_rows}
+    total_projects = sum(projects_by_status.values())
+    total_outputs = int(session.scalar(select(func.count(Output.id))) or 0)
+
+    pub_rows = session.execute(
+        select(PublishRecord.status, func.count(PublishRecord.id)).group_by(PublishRecord.status)
+    ).all()
+    publish_records_by_status = {str(s): int(c) for s, c in pub_rows}
+    total_publish_records = sum(publish_records_by_status.values())
+
+    return {
+        "done": projects_by_status.get("approved", 0),
+        "running": sum(
+            projects_by_status.get(s, 0)
+            for s in ("analyzing", "scripting", "sourcing", "rendering", "qa_checking")
+        ),
+        "queued": sum(
+            projects_by_status.get(s, 0)
+            for s in ("draft", "awaiting_script_approval", "awaiting_review")
+        ),
+        "failed": projects_by_status.get("failed", 0),
+        "rejected": projects_by_status.get("rejected", 0),
+        "total_projects": total_projects,
+        "total_outputs": total_outputs,
+        "total_publish_records": total_publish_records,
+        "projects_by_status": projects_by_status,
+        "publish_records_by_status": publish_records_by_status,
+    }
+
+
+def _build_db_job_summary(session: Session) -> dict[str, Any]:
+    proj_rows = session.execute(
+        select(ProductionProject.status, func.count(ProductionProject.id)).group_by(
+            ProductionProject.status
+        )
+    ).all()
+    projects_by_status = {str(s): int(c) for s, c in proj_rows}
+    total_projects = sum(projects_by_status.values())
+
+    published_count = int(
+        session.scalar(
+            select(func.count(PublishRecord.id)).where(PublishRecord.status == "published")
+        )
+        or 0
+    )
+    now_naive = datetime.now(UTC).replace(tzinfo=None)
+    active_leases = int(
+        session.scalar(
+            select(func.count(Job.id)).where(
+                Job.lease_owner.is_not(None),
+                Job.lease_until.is_not(None),
+                Job.lease_until > now_naive,
+            )
+        )
+        or 0
+    )
+    needs_reconcile = int(
+        session.scalar(
+            select(func.count(Job.id)).where(Job.step_state == "needs_reconcile")
+        )
+        or 0
+    )
+
+    approved = projects_by_status.get("approved", 0)
+    return {
+        "total_projects": total_projects,
+        "awaiting_review": projects_by_status.get("awaiting_review", 0),
+        "approved": approved,
+        "rejected": projects_by_status.get("rejected", 0),
+        "running": sum(
+            projects_by_status.get(s, 0)
+            for s in ("analyzing", "scripting", "sourcing", "rendering", "qa_checking")
+        ),
+        "queued": sum(
+            projects_by_status.get(s, 0)
+            for s in ("draft", "awaiting_script_approval", "awaiting_review")
+        ),
+        "failed": projects_by_status.get("failed", 0),
+        "done": approved,
+        "published_count": published_count,
+        "active_leases": active_leases,
+        "needs_reconcile": needs_reconcile,
+    }
+
+
+def _serialize_active_alerts(session: Session, limit: int = 20) -> list[dict[str, Any]]:
+    alerts = list_active_alerts(session, limit=limit)
+    return [
+        {
+            "id": a.id,
+            "severity": a.severity,
+            "category": a.category,
+            "title": a.title,
+            "detail": a.detail,
+            "created_at": a.created_at.isoformat() if a.created_at else None,
+        }
+        for a in alerts
+    ]
+
+
+@router.post("/reconcile", dependencies=[Depends(require_api_key)])
+def reconcile_youtube_uploads(
+    channel_id: int | None = Query(None),
+    max_results: int = Query(50, ge=1, le=200),
+    session: Session = Depends(get_session),
+) -> dict[str, Any]:
+    """Read-only reconciliation of real YouTube uploads into PublishRecord."""
+    if channel_id is not None:
+        ch = session.get(Channel, channel_id)
+        if ch is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy kênh")
+        targets = [ch]
+    else:
+        channels = session.scalars(
+            select(Channel).where(Channel.active.is_(True)).order_by(Channel.id.asc())
+        ).all()
+        fleet = [c for c in channels if (c.fleet_code or "").strip()]
+        targets = fleet or channels
+
+    results = [reconcile_channel_uploads(ch, session, max_results=max_results) for ch in targets]
+    total_fetched = sum(int(r.get("total_fetched") or 0) for r in results)
+    total_created = sum(int(r.get("created") or 0) for r in results)
+    total_updated = sum(int(r.get("updated") or 0) for r in results)
+    return {
+        "total_channels": len(results),
+        "reconciled_channels": len(results),
+        "total_fetched": total_fetched,
+        "created": total_created,
+        "updated": total_updated,
+        "total_created": total_created,
+        "total_updated": total_updated,
+        "results": results,
+    }
+
+
 @router.get("/live-tracker")
 def youtube_live_tracker(
     refresh: bool = Query(default=False),
     session: Session = Depends(get_session),
 ) -> dict[str, Any]:
-    """Fetch live YouTube channel/video metrics (views, likes, comments) and winning niche analysis."""
+    """Fetch live YouTube channel/video metrics (views, likes, comments) and niche analysis."""
     now = time.time()
     cached = _LIVE_TRACKER_CACHE.get("data")
-    if not refresh and cached is not None and (now - float(_LIVE_TRACKER_CACHE.get("ts") or 0.0)) < _LIVE_TRACKER_TTL_S:
+    if (
+        not refresh
+        and cached is not None
+        and (now - float(_LIVE_TRACKER_CACHE.get("ts") or 0.0)) < _LIVE_TRACKER_TTL_S
+    ):
+        cached["pipeline_progress"] = _build_db_pipeline_progress(session)
+        cached["job_summary"] = _build_db_job_summary(session)
+        cached["active_alerts"] = _serialize_active_alerts(session)
+        cached["disk_usage"] = get_disk_usage_report()
         return cached
 
     channels = session.scalars(
@@ -520,7 +777,9 @@ def youtube_live_tracker(
             continue
         try:
             yt = build("youtube", "v3", credentials=creds)
-            ch_resp = yt.channels().list(part="snippet,statistics,contentDetails", mine=True).execute()
+            ch_resp = (
+                yt.channels().list(part="snippet,statistics,contentDetails", mine=True).execute()
+            )
             items = ch_resp.get("items") or []
             if not items:
                 continue
@@ -530,19 +789,31 @@ def youtube_live_tracker(
             ch_subs = int(ch_stats.get("subscriberCount") or 0)
             ch_views = int(ch_stats.get("viewCount") or 0)
             ch_video_count = int(ch_stats.get("videoCount") or 0)
-            uploads_pl = ((ch_item.get("contentDetails") or {}).get("relatedPlaylists") or {}).get("uploads")
-            yt_handle = (ch_item.get("snippet") or {}).get("customUrl") or ch.youtube_handle or ch.name
+            uploads_pl = ((ch_item.get("contentDetails") or {}).get("relatedPlaylists") or {}).get(
+                "uploads"
+            )
+            yt_handle = (
+                (ch_item.get("snippet") or {}).get("customUrl") or ch.youtube_handle or ch.name
+            )
 
             ch_videos: list[dict[str, Any]] = []
             if uploads_pl:
-                pl_resp = yt.playlistItems().list(part="contentDetails", playlistId=uploads_pl, maxResults=30).execute()
+                pl_resp = (
+                    yt.playlistItems()
+                    .list(part="contentDetails", playlistId=uploads_pl, maxResults=30)
+                    .execute()
+                )
                 vid_ids = [
                     p["contentDetails"]["videoId"]
                     for p in (pl_resp.get("items") or [])
                     if (p.get("contentDetails") or {}).get("videoId")
                 ]
                 if vid_ids:
-                    v_resp = yt.videos().list(part="snippet,statistics,contentDetails", id=",".join(vid_ids)).execute()
+                    v_resp = (
+                        yt.videos()
+                        .list(part="snippet,statistics,contentDetails", id=",".join(vid_ids))
+                        .execute()
+                    )
                     for v in v_resp.get("items") or []:
                         vid = str(v.get("id") or "")
                         sn = v.get("snippet") or {}
@@ -584,6 +855,26 @@ def youtube_live_tracker(
             avg_views = round(ch_views / ch_video_count, 1) if ch_video_count > 0 else 0.0
             region_upper = (ch.market_region or "VN").upper()
             top_geos, target_share = _fetch_channel_top_geographies(creds, region_upper)
+            retention = _fetch_channel_retention_metrics(creds)
+            latest_snap = session.scalar(
+                select(ChannelMetricSnapshot)
+                .where(ChannelMetricSnapshot.channel_id == ch.id)
+                .order_by(ChannelMetricSnapshot.synced_at.desc(), ChannelMetricSnapshot.id.desc())
+                .limit(1)
+            )
+            watch_hours_365d = float(latest_snap.watch_hours_365d) if latest_snap else 0.0
+            shorts_views_90d = (
+                int(latest_snap.shorts_views_90d)
+                if latest_snap and latest_snap.shorts_views_90d
+                else ch_views
+            )
+            ypp_2027 = _build_ypp_2027_progress(
+                subscribers=ch_subs,
+                watch_hours_365d=watch_hours_365d,
+                shorts_views_90d=shorts_views_90d,
+                avg_view_percentage=retention["average_view_percentage"],
+                total_views=ch_views,
+            )
             channel_rows.append(
                 {
                     "channel_id": ch.id,
@@ -600,6 +891,13 @@ def youtube_live_tracker(
                     "top_video_views": top_v["views"] if top_v else 0,
                     "top_geographies": top_geos,
                     "target_market_share_pct": target_share,
+                    "retention": {
+                        "average_view_duration_s": retention["average_view_duration_s"],
+                        "average_view_percentage": retention["average_view_percentage"],
+                    },
+                    "average_view_duration_s": retention["average_view_duration_s"],
+                    "average_view_percentage": retention["average_view_percentage"],
+                    "ypp_2027": ypp_2027,
                 }
             )
         except Exception as exc:
@@ -612,7 +910,9 @@ def youtube_live_tracker(
     total_comments = sum(v["comments"] for v in video_rows)
     total_subs = sum(c["subscribers"] for c in channel_rows)
     total_videos = len(video_rows)
-    avg_eng = round(((total_likes + total_comments) / total_views) * 100.0, 2) if total_views > 0 else 0.0
+    avg_eng = (
+        round(((total_likes + total_comments) / total_views) * 100.0, 2) if total_views > 0 else 0.0
+    )
 
     cat_map: dict[str, list[dict[str, Any]]] = {}
     for v in video_rows:
@@ -640,39 +940,73 @@ def youtube_live_tracker(
     if category_rows:
         category_rows[0]["is_winner"] = True
 
-    proj_rows = session.execute(
-        select(ProductionProject.status, func.count(ProductionProject.id)).group_by(ProductionProject.status)
-    ).all()
-    status_counts = {str(s): int(c) for s, c in proj_rows}
-    total_outputs = int(session.scalar(select(func.count(Output.id))) or 0)
+    pipeline_progress = _build_db_pipeline_progress(session)
+    job_summary = _build_db_job_summary(session)
+    active_alerts = _serialize_active_alerts(session)
+    disk_usage = get_disk_usage_report()
+    avg_dur_s = (
+        round(sum(c["average_view_duration_s"] for c in channel_rows) / len(channel_rows), 2)
+        if channel_rows
+        else 0.0
+    )
+    avg_pct = (
+        round(sum(c["average_view_percentage"] for c in channel_rows) / len(channel_rows), 2)
+        if channel_rows
+        else 0.0
+    )
+    agg_watch_hours = sum(
+        float((c.get("ypp_2027") or {}).get("current_watch_hours") or 0.0) for c in channel_rows
+    )
+    agg_shorts_views_90d = sum(
+        int((c.get("ypp_2027") or {}).get("current_shorts_views_90d") or 0) for c in channel_rows
+    )
+    agg_ypp_2027 = _build_ypp_2027_progress(
+        subscribers=total_subs,
+        watch_hours_365d=agg_watch_hours,
+        shorts_views_90d=agg_shorts_views_90d,
+        avg_view_percentage=avg_pct,
+        total_views=total_views,
+    )
 
     recommendations = [
         {
             "mode": "ball_multiply (multiplier_gates · hexagon · 2048)",
             "title_en": "1 Ball Multiplies to 2048 Balls in a Neon Hexagon · Supernova ASMR",
             "title_ja": "【ASMR】1つの光の玉が2048個に増殖！六角形スーパーノヴァ",
-            "reason": "Nhân bản công thức #1 (1,321 views US) với bản đồ lục giác + cổng nhân 2x/3x và ngưỡng nổ 2048 bóng.",
+            "reason": (
+                "Nhân bản công thức #1 (1,321 views US) với bản đồ lục giác + "
+                "cổng nhân 2x/3x và ngưỡng nổ 2048 bóng."
+            ),
             "expected_hook": "1 Ball × Multiplier Gates → 2048 Supernova",
         },
         {
             "mode": "ring_escape (12-Ring Neon Shatter)",
             "title_en": "12 Rotating Neon Rings · Can the Core Ball Shatter All 12?",
             "title_ja": "【ASMR】回転する12層のネオンリングを全て破壊できるか？",
-            "reason": "Nhịp va chạm tăng tốc liên tục giữ chân người xem tới giây cuối khi vòng thứ 12 vỡ tung.",
+            "reason": (
+                "Nhịp va chạm tăng tốc liên tục giữ chân người xem tới giây cuối "
+                "khi vòng thứ 12 vỡ tung."
+            ),
             "expected_hook": "12 Rings · Wait for Ring #12 Shatter",
         },
         {
             "mode": "gravity_sand (8-Layer Crystal Laser)",
             "title_en": "8 Neon Crystal Sand Layers · Watch the Laser Crest Finale",
             "title_ja": "【ASMR】8色のネオン結晶砂が満たされる究極の癒し映像",
-            "reason": "Đã đạt 1,122 views trên JP B3; nâng cấp độ phân giải hạt mịn & âm thanh cát rơi stereo.",
+            "reason": (
+                "Đã đạt 1,122 views trên JP B3; nâng cấp độ phân giải hạt mịn & "
+                "âm thanh cát rơi stereo."
+            ),
             "expected_hook": "8-Layer Neon Sand · Wait for Full Crest",
         },
         {
             "mode": "xylophone_bounce (Perfect Pitch Gong)",
             "title_en": "25 Light Balls vs Perfect Pitch Xylophone · Finale Gong",
             "title_ja": "【ASMR】25個の光玉が奏でる完璧な音階｜フィナーレゴング",
-            "reason": "Kết hợp thành công 1,131 views của '25-ball drop' với âm giai Pentatonic/Hirajoshi chuẩn nhịp.",
+            "reason": (
+                "Kết hợp thành công 1,131 views của '25-ball drop' với "
+                "âm giai Pentatonic/Hirajoshi chuẩn nhịp."
+            ),
             "expected_hook": "Perfect Pitch Bounce · Wait for Finale Gong",
         },
     ]
@@ -687,18 +1021,18 @@ def youtube_live_tracker(
             "total_videos": total_videos,
             "avg_engagement_rate": avg_eng,
             "connected_channels": connected_channels,
+            "avg_view_duration_s": avg_dur_s,
+            "avg_view_percentage": avg_pct,
         },
         "channels": channel_rows,
         "videos": video_rows,
         "category_performance": category_rows,
         "recommendations": recommendations,
-        "pipeline_progress": {
-            "done": status_counts.get("done", 0),
-            "running": status_counts.get("running", 0),
-            "queued": status_counts.get("queued", 0),
-            "failed": status_counts.get("failed", 0),
-            "total_outputs": total_outputs,
-        },
+        "pipeline_progress": pipeline_progress,
+        "job_summary": job_summary,
+        "ypp_2027": agg_ypp_2027,
+        "active_alerts": active_alerts,
+        "disk_usage": disk_usage,
     }
     _LIVE_TRACKER_CACHE["ts"] = now
     _LIVE_TRACKER_CACHE["data"] = payload

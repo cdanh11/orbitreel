@@ -425,7 +425,7 @@ def test_process_project_trend_video_flow(engine, session, tmp_path, monkeypatch
     SessionMaker = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False, future=True)
     done = studio.process_project(proj.id, session_factory=SessionMaker)
     assert done is not None
-    assert done.status == ProjectStatus.APPROVED.value
+    assert done.status == ProjectStatus.AWAITING_REVIEW.value
     assert done.title == "Pin Thể Rắn Sắp Thay Đổi Xe Điện?"
     assert done.output_id is not None
 

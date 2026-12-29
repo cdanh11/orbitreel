@@ -47,16 +47,14 @@ from app.models import (
     ProductQueueItem,
     ProjectScene,
     ProjectStatus,
-    PublishRecord,
     QueueItemStatus,
     TrendStatus,
     TrendTopic,
 )
 from app.providers.audio_providers import fetch_dynamic_audio
 from app.providers.sourcing import source_assets_for_project
-from app.publishers.youtube import is_channel_connected, upload_scheduled_video
+from app.publishers.youtube import is_channel_connected as is_channel_connected
 from app.render.ai_story_pipeline import render_ai_visual_story
-from app.render.explainer_pipeline import render_explainer_3d
 from app.render.physics_asmr import (
     PHYSICS_MODES,
     PhysicsASMRConfig,
@@ -67,10 +65,13 @@ from app.render.qa import run_video_qa
 from app.render.scene_pipeline import get_aspect_profile, render_project_video
 from app.render.tts import default_voice_for_language, synthesize_tts_with_timings
 from app.services.audio_library import ensure_audio_library
-from app.services.commerce import build_monetization_block
-from app.services.mcn import compute_next_golden_slot
 from app.services.seed import seed_local_media
 from app.services.sfx import ensure_default_sfx
+from app.services.studio_publish import (
+    _extract_caption_from_social,
+    _inject_chapter_timestamps,
+    inject_monetization_into_social,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -229,22 +230,6 @@ def _pick_studio_music(
     return random.choice(least_used)
 
 
-def _extract_caption_from_social(social_package: dict[str, Any]) -> tuple[str, list[str]]:
-    for key in ("tiktok", "facebook", "instagram", "youtube", "x"):
-        meta = social_package.get(key)
-        if isinstance(meta, dict) and (meta.get("caption") or meta.get("title")):
-            title = str(meta.get("title") or "").strip()
-            caption = str(meta.get("caption") or "").strip()
-            full_caption = (
-                f"{title}\n\n{caption}".strip()
-                if title and title not in caption
-                else (caption or title)
-            )
-            tags = [str(t) for t in (meta.get("hashtags") or []) if str(t).strip()]
-            return full_caption[:1000], tags
-    return "", []
-
-
 def _recent_healing_themes(session: Session, exclude_project_id: int) -> list[str]:
     rows = session.scalars(
         select(ProductionProject)
@@ -278,41 +263,6 @@ def _recent_channel_titles(
         .limit(10)
     ).all()
     return [str(t).strip() for t in rows if t and str(t).strip()]
-
-
-def _inject_chapter_timestamps(
-    social_dict: dict[str, Any],
-    scenes: list[SceneDraft],
-    chapters: list[dict[str, Any]],
-) -> dict[str, Any]:
-    if not chapters or not scenes:
-        return social_dict
-    t_cursor = 0.0
-    scene_starts: dict[int, float] = {}
-    for idx, sc in enumerate(scenes):
-        scene_starts[idx] = t_cursor
-        overlap = 0.35 if idx < len(scenes) - 1 else 0.0
-        t_cursor += max(1.0, float(sc.duration_s or 5.0) - overlap)
-
-    lines: list[str] = []
-    for ch in chapters:
-        s_idx = int(ch.get("scene_index", 0) or 0)
-        sec = max(0, int(round(scene_starts.get(s_idx, 0.0))))
-        mm, ss = divmod(sec, 60)
-        title = str(ch.get("title") or "").strip()
-        if title:
-            lines.append(f"{mm:02d}:{ss:02d} {title}")
-
-    if not lines:
-        return social_dict
-
-    yt = dict(social_dict.get("youtube") or {})
-    caption = str(yt.get("caption") or "").strip()
-    chapter_block = "Chapters:\n" + "\n".join(lines)
-    if "Chapters:" not in caption:
-        yt["caption"] = f"{caption}\n\n{chapter_block}".strip()
-        social_dict["youtube"] = yt
-    return social_dict
 
 
 def _storyboard_from_project(project: ProductionProject) -> StoryboardResult:
@@ -478,36 +428,17 @@ def _finalize_project_output(
         "editorial_reasoning": gate.reasoning,
     }
 
-    mon_block = build_monetization_block(session, channel)
-    if mon_block.get("description_footer") or mon_block.get("pinned_comment"):
-        pkg_copy = dict(project.social_package or {})
-        footer = str(mon_block.get("description_footer") or "").strip()
-        pinned = str(mon_block.get("pinned_comment") or "").strip()
-        if footer:
-            for plat in ("youtube", "tiktok", "facebook", "instagram", "x"):
-                p_meta = pkg_copy.get(plat)
-                if isinstance(p_meta, dict):
-                    p_dict = dict(p_meta)
-                    cur_cap = str(p_dict.get("caption") or "").strip()
-                    if footer not in cur_cap:
-                        p_dict["caption"] = f"{cur_cap}\n\n{footer}".strip()
-                    pkg_copy[plat] = p_dict
-        if pinned:
-            pkg_copy["pinned_comment"] = pinned
-        project.social_package = pkg_copy
+    project.social_package = inject_monetization_into_social(
+        session, channel, project.social_package
+    )
 
     caption_text, hashtags = _extract_caption_from_social(project.social_package or {})
     if not caption_text:
         caption_text = project.title
 
-    auto_approve = (
-        gate.decision == "auto_approved"
-        and project.approval_mode != ApprovalMode.REVIEW_SCRIPT.value
-    ) or project.approval_mode == ApprovalMode.FULL_AUTO.value
-    if gate.decision == "rejected":
-        auto_approve = False
-
-    output_status = OutputStatus.PICKED.value if auto_approve else OutputStatus.DRAFT.value
+    # P1-3: Never auto-publish (even under ApprovalMode.FULL_AUTO).
+    # All non-rejected renders stop at ProjectStatus.AWAITING_REVIEW until Admin approves.
+    output_status = OutputStatus.DRAFT.value
     thumb = str(thumbnail_path) if thumbnail_path and thumbnail_path.exists() else None
     output = Output(
         job_id=None,
@@ -534,42 +465,6 @@ def _finalize_project_output(
     if gate.decision == "rejected":
         project.status = ProjectStatus.REJECTED.value
         project.error = gate.reasoning
-    elif auto_approve:
-        project.status = ProjectStatus.APPROVED.value
-        project.error = None
-        scheduled_dt = compute_next_golden_slot(
-            channel.timezone,
-            buffer_hours=settings.scheduled_buffer_hours,
-        )
-        yt_meta = (project.social_package or {}).get("youtube") or {}
-        yt_title = str(yt_meta.get("title") or project.title or "OrbitReel Video")
-        yt_desc = str(yt_meta.get("caption") or caption_text or "")
-        yt_tags = list(yt_meta.get("hashtags") or hashtags or [])
-        pub_res = upload_scheduled_video(
-            channel=channel,
-            output=output,
-            title=yt_title,
-            description=yt_desc,
-            tags=yt_tags,
-            scheduled_publish_at=scheduled_dt,
-            thumbnail_path=thumb,
-            dry_run=not is_channel_connected(channel.id),
-        )
-        session.add(
-            PublishRecord(
-                project_id=project.id,
-                output_id=output.id,
-                channel_id=channel.id,
-                platform="youtube",
-                remote_video_id=pub_res.post_id,
-                remote_url=pub_res.post_url,
-                title=yt_title[:300],
-                visibility="scheduled",
-                scheduled_publish_at=scheduled_dt,
-                status="scheduled" if pub_res.success else "failed",
-                error=pub_res.error,
-            )
-        )
     else:
         project.status = ProjectStatus.AWAITING_REVIEW.value
         project.error = None
@@ -848,132 +743,8 @@ def _process_explainer_3d_project(
     channel: Channel,
     settings: Any,
 ) -> ProductionProject:
-    """Render a zero-credit pure-code 3D/Vector Explainer project and run QA + auto-publish."""
-    brief = project.brief_json or {}
-    project.status = ProjectStatus.SCRIPTING.value
-    project.progress = 15
-    session.commit()
-
-    def _on_progress(stage: str, pct: int) -> None:
-        status_map = {
-            "scripting": ProjectStatus.SCRIPTING.value,
-            "sourcing": ProjectStatus.SOURCING.value,
-            "rendering": ProjectStatus.RENDERING.value,
-            "qa_checking": ProjectStatus.QA_CHECKING.value,
-        }
-        project.status = status_map.get(stage, ProjectStatus.RENDERING.value)
-        project.progress = max(int(project.progress or 0), min(85, int(pct)))
-        session.commit()
-
-    voice_enabled = (
-        bool(brief["voice_enabled"])
-        if brief.get("voice_enabled") is not None
-        else (bool(project.voice_enabled) if project.voice_enabled is not None else True)
-    )
-    render_res = render_explainer_3d(
-        topic=str(brief.get("topic") or ""),
-        style_slug=str(brief.get("style_slug") or "kurzgesagt-cosmos"),
-        reference_url=str(brief.get("reference_url") or ""),
-        aspect_ratio=project.aspect_ratio or channel.aspect_ratio or "16:9",
-        duration_s=int(brief.get("duration_s") or 60),
-        language=project.language or channel.language or "en",
-        voice_enabled=voice_enabled,
-        fps=int(brief.get("fps") or 30),
-        channel_slug=channel.slug or "explainer-3d",
-        channel_name=channel.name,
-        project_id=project.id,
-        progress_callback=_on_progress,
-    )
-
-    project.status = ProjectStatus.QA_CHECKING.value
-    project.progress = 88
-
-    social_pkg = dict(render_res.social_package or {})
-    yt_title = str(
-        (social_pkg.get("youtube") or {}).get("title") or render_res.title or project.title
-    )
-    project.title = yt_title[:200]
-    project.social_package = social_pkg
-    project.voice_enabled = render_res.voice_enabled
-    project.audience_analysis = {
-        "style_slug": render_res.style_slug,
-        "topic": render_res.topic,
-        "bgm": render_res.bgm,
-        "repair_attempts": render_res.repair_attempts,
-        "chapters_count": len(render_res.chapters),
-    }
-    project.script_json = {
-        "title": project.title,
-        "theme": render_res.style_slug,
-        "style_slug": render_res.style_slug,
-        "bgm": render_res.bgm,
-        "narration": render_res.narration_script,
-        "chapters": render_res.chapters,
-    }
-
-    for existing in list(project.scenes):
-        session.delete(existing)
-    session.flush()
-
-    chapters = render_res.chapters or [
-        {
-            "start_s": 0.0,
-            "end_s": render_res.duration_s,
-            "title": render_res.title,
-            "narration": render_res.narration_script,
-            "on_screen_label": render_res.style_slug,
-            "visual_action": f"Explainer 3D ({render_res.style_slug})",
-            "sfx": "whoosh",
-        }
-    ]
-    for idx, ch in enumerate(chapters):
-        role = "hook" if idx == 0 else ("cta" if idx == len(chapters) - 1 else "body")
-        dur_s = max(1.0, float(ch.get("end_s", 5.0)) - float(ch.get("start_s", 0.0)))
-        session.add(
-            ProjectScene(
-                project_id=project.id,
-                scene_index=idx,
-                role=role,
-                narration_text=str(ch.get("narration") or ch.get("text") or ""),
-                on_screen_text=str(ch.get("on_screen_label") or ch.get("title") or "")[:300],
-                visual_type="ai_video_slot",
-                visual_query=render_res.topic[:300],
-                visual_prompt=str(ch.get("visual_action") or ""),
-                asset_path=str(render_res.output_path),
-                asset_source=f"explainer_engine:{render_res.style_slug}"[:60],
-                asset_license="Original Pure-Code Explainer (OrbitReel Engine)",
-                asset_attribution=f"Explainer 3D · {render_res.style_slug}"[:300],
-                sfx_cue=str(ch.get("sfx") or "none")[:40],
-                duration_s=dur_s,
-            )
-        )
-    session.commit()
-    session.refresh(project, ["scenes"])
-
-    compliance = ScriptComplianceVerdict(
-        safety_score=100,
-        quality_score=96,
-        policy_flags=[],
-        decision="passed",
-        reasoning=(
-            f"Explainer 3D ({render_res.style_slug}) nguyên bản 100%, "
-            f"đã vượt qua readcheck.mjs (repairs={render_res.repair_attempts})."
-        ),
-    )
-    return _finalize_project_output(
-        session=session,
-        project=project,
-        channel=channel,
-        settings=settings,
-        output_path=render_res.output_path,
-        thumbnail_path=render_res.thumbnail_path,
-        duration_s=render_res.duration_s,
-        expected_w=render_res.width,
-        expected_h=render_res.height,
-        expected_duration_s=render_res.duration_s,
-        compliance=compliance,
-        music=None,
-    )
+    """Legacy explainer_3d renderer has been removed."""
+    raise RuntimeError("Legacy explainer_3d renderer has been removed.")
 
 
 def build_story_brief(

@@ -189,7 +189,13 @@ def test_youtube_oauth_sync_publish_and_comments_api(
     assert auth_resp.status_code == 200
     assert "accounts.google.com" in auth_resp.json()["url"]
 
-    cb_resp = client.get(f"/api/youtube/oauth-callback?code=auth_code_123&state={ch['id']}")
+    from urllib.parse import parse_qs, urlparse
+
+    oauth_state = parse_qs(urlparse(auth_resp.json()["url"]).query)["state"][0]
+    assert oauth_state != str(ch["id"])
+    bad_cb = client.get(f"/api/youtube/oauth-callback?code=auth_code_123&state={ch['id']}")
+    assert bad_cb.status_code == 422
+    cb_resp = client.get(f"/api/youtube/oauth-callback?code=auth_code_123&state={oauth_state}")
     assert cb_resp.status_code == 200
     assert cb_resp.json()["connected"] is True
     assert cb_resp.json()["youtube_channel_id"] == "UC_TEST_1"
@@ -217,6 +223,7 @@ def test_youtube_oauth_sync_publish_and_comments_api(
     proj = ProductionProject(
         channel_id=ch["id"],
         title="Demo YT Video",
+        status="approved",
         output_id=output.id,
         social_package={
             "youtube": {"title": "YT Title", "caption": "YT Desc", "hashtags": ["#ai"]}
@@ -227,7 +234,9 @@ def test_youtube_oauth_sync_publish_and_comments_api(
 
     pub_resp = client.post(f"/api/youtube/publish/{proj.id}", json={"dry_run": True})
     assert pub_resp.status_code == 200, pub_resp.text
-    assert pub_resp.json()["status"] == "scheduled"
+    assert pub_resp.json()["status"] == "simulated"
+    dup_resp = client.post(f"/api/youtube/publish/{proj.id}", json={"dry_run": True})
+    assert dup_resp.status_code == 409
     assert "dryrun_" in pub_resp.json()["remote_video_id"]
 
     # 6. Comments suggest-reply, reply, ignore
@@ -433,14 +442,13 @@ def test_studio_layer2_rejection_and_layer3_auto_approve_with_schedule(
 
     res_ok = studio.process_project(proj_ok.id, session_factory=SessionMaker)
     assert res_ok is not None
-    assert res_ok.status == ProjectStatus.APPROVED.value
+    assert res_ok.status == ProjectStatus.AWAITING_REVIEW.value
     assert "00:00 Intro" in res_ok.social_package["youtube"]["caption"]
     assert "01:00 Lighting" in res_ok.social_package["youtube"]["caption"]
 
     session.expire_all()
     pub = session.scalar(select(PublishRecord).where(PublishRecord.project_id == proj_ok.id))
-    assert pub is not None
-    assert pub.status == "scheduled"
+    assert pub is None
     audits = session.scalars(
         select(EditorialAudit).where(EditorialAudit.project_id == proj_ok.id)
     ).all()

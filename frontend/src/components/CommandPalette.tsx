@@ -1,28 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { createRandomHealingProject, discoverTrends, scanInboxProjects } from '../lib/api'
 import {
   IconBolt,
   IconCalendar,
-  IconCaption,
   IconFilm,
-  IconFlame,
-  IconFolder,
-  IconInbox,
   IconLayers,
-  IconMusic,
+  IconMessage,
   IconRadar,
   IconSearch,
   IconSliders,
   IconSparkles,
-  IconWrench,
 } from './Icons'
 import { useToast } from './ToastProvider'
 import { Badge, Kbd } from './ui'
 
 interface CommandItem {
   id: string
-  group: 'Thao tác nhanh' | 'Điều hướng Admin'
+  group: 'Điều hướng Cockpit'
   label: string
   hint: string
   keywords: string
@@ -34,18 +28,9 @@ interface CommandItem {
 export interface CommandPaletteProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-  onCreateRandomHealing?: () => Promise<unknown>
-  onDiscoverTrends?: () => Promise<unknown>
-  onScanInbox?: () => Promise<unknown>
 }
 
-export function CommandPalette({
-  open,
-  onOpenChange,
-  onCreateRandomHealing,
-  onDiscoverTrends,
-  onScanInbox,
-}: CommandPaletteProps) {
+export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
   const navigate = useNavigate()
   const toast = useToast()
   const inputRef = useRef<HTMLInputElement | null>(null)
@@ -85,169 +70,71 @@ export function CommandPalette({
   const items = useMemo<CommandItem[]>(
     () => [
       {
-        id: 'action-random-healing',
-        group: 'Thao tác nhanh',
-        label: 'Tạo video Healing ngẫu nhiên',
-        hint: 'Tạo & chạy tự động 1 video Healing AI mới',
-        keywords: 'healing random tao video ngau nhien ai studio',
-        icon: <IconSparkles size={16} className="text-ai" />,
-        badge: '1-click',
-        run: async () => {
-          if (onCreateRandomHealing) {
-            await onCreateRandomHealing()
-          } else {
-            const project = await createRandomHealingProject({ auto_run: true })
-            toast.success(`Đã tạo dự án Healing #${project.id}`)
-            navigate(`/studio?id=${project.id}`)
-          }
-        },
-      },
-      {
-        id: 'action-discover-trends',
-        group: 'Thao tác nhanh',
-        label: 'Săn Trend hôm nay',
-        hint: 'Quét Google Trends & RSS lưu chủ đề mới',
-        keywords: 'trend san discover google rss',
-        icon: <IconFlame size={16} className="text-accent" />,
-        badge: '1-click',
-        run: async () => {
-          if (onDiscoverTrends) {
-            await onDiscoverTrends()
-          } else {
-            const res = await discoverTrends({ regions: ['VN'], include_rss: true })
-            toast.success(`Đã săn ${res.added} trend mới (${res.total_fetched} mục quét)`)
-            navigate('/trends')
-          }
-        },
-      },
-      {
-        id: 'action-scan-inbox',
-        group: 'Thao tác nhanh',
-        label: 'Quét thư mục Inbox',
-        hint: 'Nhập ảnh sản phẩm mới từ Inbox vào Studio',
-        keywords: 'scan inbox quet thu muc san pham',
-        icon: <IconInbox size={16} className="text-pos" />,
-        badge: '1-click',
-        run: async () => {
-          if (onScanInbox) {
-            await onScanInbox()
-          } else {
-            const res = await scanInboxProjects({ auto_run: true })
-            toast.info(`Đã nhập ${res.imported} dự án mới (bỏ qua ${res.skipped})`)
-            navigate('/studio')
-          }
-        },
-      },
-      {
-        id: 'nav-dashboard',
-        group: 'Điều hướng Admin',
-        label: 'Duyệt nhanh (Tổng quan Fleet)',
-        hint: '/fleet',
-        keywords: 'duyet nhanh dashboard fleet command center',
+        id: 'nav-tracker',
+        group: 'Điều hướng Cockpit',
+        label: 'Tổng quan & YPP 2027',
+        hint: '/tracker',
+        keywords: 'tong quan ypp 2027 tracker alerts retention analytics doi soat',
         icon: <IconRadar size={16} />,
-        run: () => navigate('/fleet'),
-      },
-      {
-        id: 'nav-animation-factory',
-        group: 'Điều hướng Admin',
-        label: 'Xưởng Hoạt Hình Tự Động',
-        hint: '/',
-        keywords: 'xuong hoat hinh animation storybook so chuyen home',
-        icon: <IconSparkles size={16} />,
-        run: () => navigate('/'),
+        badge: 'Home',
+        run: () => navigate('/tracker'),
       },
       {
         id: 'nav-studio',
-        group: 'Điều hướng Admin',
-        label: 'AI Studio',
+        group: 'Điều hướng Cockpit',
+        label: 'Xưởng sản xuất & Hàng chờ duyệt',
         hint: '/studio',
-        keywords: 'ai studio du an san pham healing',
+        keywords: 'studio duyet hang cho review queue experiment 3 pillar research',
         icon: <IconSparkles size={16} />,
         run: () => navigate('/studio'),
       },
       {
-        id: 'nav-outputs',
-        group: 'Điều hướng Admin',
-        label: 'Thành phẩm & Drive',
-        hint: '/outputs',
-        keywords: 'thanh pham drive outputs video mp4',
-        icon: <IconFilm size={16} />,
-        run: () => navigate('/outputs'),
+        id: 'nav-flow-studio',
+        group: 'Điều hướng Cockpit',
+        label: 'Kịch bản Flow Tuần (Copy-Paste 3D)',
+        hint: '/flow-studio',
+        keywords: 'flow prompt series 3d veo character anchor copy paste tuan',
+        icon: <IconLayers size={16} />,
+        run: () => navigate('/flow-studio'),
       },
       {
         id: 'nav-automation',
-        group: 'Điều hướng Admin',
-        label: 'Lịch & Hàng đợi',
+        group: 'Điều hướng Cockpit',
+        label: 'Lịch & Worker Lease',
         hint: '/automation',
-        keywords: 'lich hang doi automation rules cron queue',
+        keywords: 'automation lich worker lease autopilot cron',
         icon: <IconCalendar size={16} />,
         run: () => navigate('/automation'),
       },
       {
-        id: 'nav-trends',
-        group: 'Điều hướng Admin',
-        label: 'Săn Trend',
-        hint: '/trends',
-        keywords: 'san trend google rss topic',
-        icon: <IconFlame size={16} />,
-        run: () => navigate('/trends'),
+        id: 'nav-outputs',
+        group: 'Điều hướng Cockpit',
+        label: 'Thành phẩm, Drive & Đĩa',
+        hint: '/outputs',
+        keywords: 'outputs thanh pham drive disk usage cleanup dung luong dia',
+        icon: <IconFilm size={16} />,
+        run: () => navigate('/outputs'),
       },
       {
-        id: 'nav-channels',
-        group: 'Điều hướng Admin',
-        label: 'Kênh',
-        hint: '/channels',
-        keywords: 'kenh channels',
-        icon: <IconLayers size={16} />,
-        run: () => navigate('/channels'),
-      },
-      {
-        id: 'nav-clips',
-        group: 'Điều hướng Admin',
-        label: 'Clip',
-        hint: '/clips',
-        keywords: 'clip stock video pexels',
-        icon: <IconFolder size={16} />,
-        run: () => navigate('/clips'),
-      },
-      {
-        id: 'nav-music',
-        group: 'Điều hướng Admin',
-        label: 'Nhạc',
-        hint: '/music',
-        keywords: 'nhac music audio',
-        icon: <IconMusic size={16} />,
-        run: () => navigate('/music'),
-      },
-      {
-        id: 'nav-captions',
-        group: 'Điều hướng Admin',
-        label: 'Caption',
-        hint: '/captions',
-        keywords: 'caption phu de hook',
-        icon: <IconCaption size={16} />,
-        run: () => navigate('/captions'),
-      },
-      {
-        id: 'nav-factory',
-        group: 'Điều hướng Admin',
-        label: 'Xưởng thủ công',
-        hint: '/factory',
-        keywords: 'xuong thu cong factory render',
-        icon: <IconWrench size={16} />,
-        run: () => navigate('/factory'),
+        id: 'nav-comments',
+        group: 'Điều hướng Cockpit',
+        label: 'Bình luận AI',
+        hint: '/comments',
+        keywords: 'comments binh luan ai reply youtube',
+        icon: <IconMessage size={16} />,
+        run: () => navigate('/comments'),
       },
       {
         id: 'nav-settings',
-        group: 'Điều hướng Admin',
-        label: 'Cài đặt',
+        group: 'Điều hướng Cockpit',
+        label: 'Cài đặt, OAuth & API Key',
         hint: '/settings',
-        keywords: 'cai dat settings doctor webhook telegram discord',
+        keywords: 'settings cai dat oauth api key telegram discord doctor',
         icon: <IconSliders size={16} />,
         run: () => navigate('/settings'),
       },
     ],
-    [navigate, toast, onCreateRandomHealing, onDiscoverTrends, onScanInbox],
+    [navigate],
   )
 
   const filtered = useMemo(() => {
@@ -296,7 +183,7 @@ export function CommandPalette({
 
   if (!open) return null
 
-  const groups: Array<CommandItem['group']> = ['Thao tác nhanh', 'Điều hướng Admin']
+  const groups: Array<CommandItem['group']> = ['Điều hướng Cockpit']
 
   return (
     <div

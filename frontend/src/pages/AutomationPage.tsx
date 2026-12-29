@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   IconBolt,
-  IconCalendar,
   IconExternal,
   IconPlay,
   IconQueue,
@@ -28,15 +27,20 @@ import {
   createAutomationRule,
   deleteAutomationRule,
   deleteProductQueueItem,
+  getAutopilot12hStatus,
+  getYoutubeLiveTracker,
   listAutomationRules,
   listChannels,
   listProductQueue,
   runAutomationRuleNow,
+  toggleAutopilot12h,
   updateAutomationRule,
   type AutomationKind,
   type AutomationRule,
+  type Autopilot12hStatus,
   type Channel,
   type ProductQueueItem,
+  type ProductionJobSummary,
 } from '../lib/api'
 import { formatDateTime } from '../lib/format'
 
@@ -130,6 +134,9 @@ export function AutomationPage() {
   const [channels, setChannels] = useState<Channel[]>([])
   const [rules, setRules] = useState<AutomationRule[]>([])
   const [queueItems, setQueueItems] = useState<ProductQueueItem[]>([])
+  const [autopilot, setAutopilot] = useState<Autopilot12hStatus | null>(null)
+  const [jobSummary, setJobSummary] = useState<ProductionJobSummary | null>(null)
+  const [togglingAutopilot, setTogglingAutopilot] = useState(false)
   const [loading, setLoading] = useState(true)
 
   // Custom rule modal / inline toggle
@@ -157,19 +164,27 @@ export function AutomationPage() {
 
   const loadAll = useCallback(async () => {
     try {
-      const [ch, r, q] = await Promise.all([
+      const [ch, r, q, apRes, trackerRes] = await Promise.allSettled([
         listChannels(),
         listAutomationRules(),
         listProductQueue(),
+        getAutopilot12hStatus(),
+        getYoutubeLiveTracker(false),
       ])
-      setChannels(ch)
-      setRules(r)
-      setQueueItems(q)
-      if (ch.length > 0) {
-        const activeList = ch.filter((c) => c.active)
-        const preferred = activeList[0] ?? ch[0]
-        setRuleChannelId((prev) => prev || preferred.id)
-        setPqChannelId((prev) => prev || preferred.id)
+      if (ch.status === 'fulfilled') {
+        setChannels(ch.value)
+        if (ch.value.length > 0) {
+          const activeList = ch.value.filter((c) => c.active)
+          const preferred = activeList[0] ?? ch.value[0]
+          setRuleChannelId((prev) => prev || preferred.id)
+          setPqChannelId((prev) => prev || preferred.id)
+        }
+      }
+      if (r.status === 'fulfilled') setRules(r.value)
+      if (q.status === 'fulfilled') setQueueItems(q.value)
+      if (apRes.status === 'fulfilled') setAutopilot(apRes.value)
+      if (trackerRes.status === 'fulfilled' && trackerRes.value.job_summary) {
+        setJobSummary(trackerRes.value.job_summary)
       }
     } catch (exc) {
       toast.error(exc instanceof Error ? exc.message : String(exc))
@@ -177,6 +192,19 @@ export function AutomationPage() {
       setLoading(false)
     }
   }, [toast])
+
+  const handleToggleAutopilot = async (nextEnabled: boolean) => {
+    setTogglingAutopilot(true)
+    try {
+      const updated = await toggleAutopilot12h(nextEnabled)
+      setAutopilot(updated)
+      toast.success(updated.enabled ? 'Đã bật Autopilot 12h' : 'Đã tắt Autopilot 12h (chế độ an toàn mặc định)')
+    } catch (exc) {
+      toast.error(exc instanceof Error ? exc.message : String(exc))
+    } finally {
+      setTogglingAutopilot(false)
+    }
+  }
 
   useEffect(() => {
     void loadAll()
@@ -347,25 +375,85 @@ export function AutomationPage() {
 
   return (
     <PageShell
-      title="Lịch & Hàng đợi tự động"
-      badge={<Badge tone="violet">Phase 2 Pipeline</Badge>}
-      subtitle="Thiết lập quy tắc chạy hằng ngày (Healing, Inbox, Hàng đợi Sản phẩm, Trend) và xếp hàng sản phẩm"
+      title="Lịch & Worker Lease"
+      badge={
+        <Badge tone={autopilot?.enabled ? 'emerald' : 'neutral'}>
+          {autopilot?.enabled ? 'Autopilot: ĐANG BẬT' : 'Autopilot: TẮT (Mặc định)'}
+        </Badge>
+      }
+      subtitle="Quản lý Autopilot (mặc định TẮT), trạng thái DB Worker Lease và quy tắc chạy định kỳ"
       actions={
-        <div className="flex items-center gap-2">
-          <Link
-            to="/schedule"
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-edge bg-panel px-3 text-xs text-ink-dim transition-colors hover:border-ink-mute hover:text-ink"
-          >
-            <IconCalendar size={14} />
-            <span>Lịch cổ điển (/schedule)</span>
-          </Link>
-          <Button variant="quiet" size="sm" onClick={() => void loadAll()}>
-            <IconRefresh size={14} />
-            <span>Làm mới</span>
-          </Button>
-        </div>
+        <Button variant="quiet" size="sm" onClick={() => void loadAll()}>
+          <IconRefresh size={14} />
+          <span>Làm mới</span>
+        </Button>
       }
     >
+      {/* Autopilot Default-OFF & DB Worker Lease Status */}
+      <Card className="mb-6">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-edge pb-4">
+          <div>
+            <div className="flex items-center gap-2">
+              <h2 className="text-base font-medium text-ink">Autopilot &amp; DB Worker Lease</h2>
+              <Badge tone={autopilot?.enabled ? 'amber' : 'emerald'}>
+                {autopilot?.enabled ? 'Đang chạy tự động' : 'TẮT mặc định · Chờ Admin duyệt'}
+              </Badge>
+            </div>
+            <p className="mt-1 text-xs text-ink-dim">
+              Autopilot luôn mặc định TẮT khi khởi động để bảo vệ quota &amp; giữ toàn quyền duyệt 10–15 phút/ngày tại Studio.
+            </p>
+          </div>
+          <div className="flex items-center gap-3">
+            <Toggle
+              checked={Boolean(autopilot?.enabled)}
+              onChange={(v) => {
+                if (!togglingAutopilot) void handleToggleAutopilot(v)
+              }}
+              label={autopilot?.enabled ? 'Bật Autopilot 12h' : 'Tắt Autopilot 12h'}
+            />
+          </div>
+        </div>
+
+        <div className="mt-4 grid gap-3 sm:grid-cols-3 lg:grid-cols-6 text-xs">
+          <div className="rounded-xl border border-edge bg-deep p-3">
+            <div className="text-ink-mute">Worker Lease hoạt động</div>
+            <div className="mt-0.5 font-mono text-base font-medium text-accent tabular-nums">
+              {jobSummary?.active_leases ?? 0}
+            </div>
+          </div>
+          <div className="rounded-xl border border-edge bg-deep p-3">
+            <div className="text-ink-mute">Đang render</div>
+            <div className="mt-0.5 font-mono text-base font-medium text-ink tabular-nums">
+              {jobSummary?.running ?? 0}
+            </div>
+          </div>
+          <div className="rounded-xl border border-edge bg-deep p-3">
+            <div className="text-ink-mute">Đang xếp hàng</div>
+            <div className="mt-0.5 font-mono text-base font-medium text-ink tabular-nums">
+              {jobSummary?.queued ?? 0}
+            </div>
+          </div>
+          <div className="rounded-xl border border-edge bg-deep p-3">
+            <div className="text-ink-mute">Chờ Admin duyệt</div>
+            <div className="mt-0.5 font-mono text-base font-medium text-warn tabular-nums">
+              {jobSummary?.awaiting_review ?? 0}
+            </div>
+          </div>
+          <div className="rounded-xl border border-edge bg-deep p-3">
+            <div className="text-ink-mute">Cần đối soát (Lease)</div>
+            <div className="mt-0.5 font-mono text-base font-medium text-ink tabular-nums">
+              {jobSummary?.needs_reconcile ?? 0}
+            </div>
+          </div>
+          <div className="rounded-xl border border-edge bg-deep p-3">
+            <div className="text-ink-mute">Lỗi</div>
+            <div className="mt-0.5 font-mono text-base font-medium text-neg tabular-nums">
+              {jobSummary?.failed ?? 0}
+            </div>
+          </div>
+        </div>
+      </Card>
+
       {/* Section 1: Quy tắc chạy hằng ngày (AutomationRule) */}
       <section className="mb-8 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">

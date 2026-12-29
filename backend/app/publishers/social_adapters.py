@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import subprocess
-import uuid
-from datetime import UTC, datetime
+import time
 from pathlib import Path
 from typing import Any
 
@@ -30,7 +28,9 @@ def _extract_platform_meta(
         else (social_meta if isinstance(social_meta, dict) else {})
     )
     title = str(meta.get("title") or getattr(output, "caption_text", "") or "OrbitReel")
-    caption = str(meta.get("caption") or meta.get("body") or getattr(output, "caption_text", "") or "")
+    caption = str(
+        meta.get("caption") or meta.get("body") or getattr(output, "caption_text", "") or ""
+    )
     hashtags = list(meta.get("hashtags") or getattr(output, "hashtags", []) or [])
     return {
         "title": title,
@@ -47,60 +47,8 @@ def _extract_platform_meta(
     }
 
 
-def _social_queue_dir() -> Path:
-    queue_dir = Path(get_settings().data_dir) / "social_queue"
-    queue_dir.mkdir(parents=True, exist_ok=True)
-    return queue_dir
-
-
-def stage_browser_queue_manifest(
-    *,
-    platform: str,
-    output: Any,
-    meta: dict[str, Any],
-    extra: dict[str, Any] | None = None,
-) -> tuple[str, Path, dict[str, Any]]:
-    """Write a browser-agent queue manifest JSON into data/social_queue/."""
-    now = datetime.now(UTC)
-    ts = now.strftime("%Y%m%dT%H%M%SZ")
-    out_id = getattr(output, "id", None)
-    suffix = str(out_id) if out_id else uuid.uuid4().hex[:8]
-    manifest_id = f"{platform}_{ts}_{suffix}"
-    manifest_path = _social_queue_dir() / f"{manifest_id}.json"
-
-    video_path = str(getattr(output, "path", "") or meta.get("clip_path") or "")
-    copy_preview = (
-        meta.get("hook_tweet")
-        or meta.get("caption")
-        or meta.get("body")
-        or meta.get("title")
-        or ""
-    )[:180]
-
-    manifest: dict[str, Any] = {
-        "id": manifest_id,
-        "platform": platform,
-        "content_kind": meta.get("content_kind", ""),
-        "title": meta.get("title", "OrbitReel"),
-        "caption": meta.get("caption", ""),
-        "hashtags": meta.get("hashtags", []),
-        "video_path": video_path,
-        "copy_preview": copy_preview,
-        "status": "queued",
-        "scheduled_at": meta.get("scheduled_at"),
-        "remote_url": None,
-        "screenshot_path": None,
-        "created_at": now.isoformat(),
-    }
-    if extra:
-        manifest.update(extra)
-
-    manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
-    return manifest_id, manifest_path, manifest
-
-
 class _BaseSocialAdapter(SocialPublisherBase):
-    """Shared dry-run, browser_queue, and auth-checked publish behavior for social adapters."""
+    """Shared dry-run, feature-flag, and auth-checked publish behavior for social adapters."""
 
     base_preview_url: str = "https://example.com"
 
@@ -109,19 +57,11 @@ class _BaseSocialAdapter(SocialPublisherBase):
             return str(social_meta["_mode"] or mode).strip().lower()
         return (mode or "graph_api").strip().lower()
 
-    def _build_browser_queue_extra(self, output: Any, meta: dict[str, Any]) -> dict[str, Any]:
-        return {}
-
-    def _publish_graph_api(
-        self, output: Any, meta: dict[str, Any]
-    ) -> PublishResult:
-        out_id = getattr(output, "id", 0) or 0
+    def _publish_graph_api(self, output: Any, meta: dict[str, Any]) -> PublishResult:
         return PublishResult(
-            success=True,
+            success=False,
             platform=self.platform,
-            post_id=f"queued_{self.platform}_{out_id}",
-            post_url=f"{self.base_preview_url}/post/{out_id}",
-            raw={"dry_run": False, "mode": "graph_api", **meta},
+            error="NotImplemented",
         )
 
     def publish(
@@ -140,22 +80,6 @@ class _BaseSocialAdapter(SocialPublisherBase):
         )
         out_id = getattr(output, "id", 0) or 0
 
-        if effective_mode == "browser_queue":
-            extra = self._build_browser_queue_extra(output, meta)
-            manifest_id, manifest_path, manifest = stage_browser_queue_manifest(
-                platform=self.platform,
-                output=output,
-                meta=meta,
-                extra=extra,
-            )
-            return PublishResult(
-                success=True,
-                platform=self.platform,
-                post_id=manifest_id,
-                post_url=str(manifest_path),
-                raw={"mode": "browser_queue", "manifest_path": str(manifest_path), **manifest},
-            )
-
         if effective_dry_run:
             return PublishResult(
                 success=True,
@@ -163,6 +87,13 @@ class _BaseSocialAdapter(SocialPublisherBase):
                 post_id=f"dryrun_{self.platform}_{out_id}",
                 post_url=f"{self.base_preview_url}/preview/{out_id}",
                 raw={"dry_run": True, "mode": effective_mode, **meta},
+            )
+
+        if not getattr(get_settings(), "social_publish_enabled", False):
+            return PublishResult(
+                success=False,
+                platform=self.platform,
+                error="Social publishing is disabled by feature flag",
             )
 
         ok, detail = self.check_auth()
@@ -178,7 +109,7 @@ class _BaseSocialAdapter(SocialPublisherBase):
 
 @register_publisher
 class MetaFacebookPublisher(_BaseSocialAdapter):
-    """Facebook Reels publisher via Meta Graph API v21.0 or browser_queue."""
+    """Facebook Reels publisher via Meta Graph API v21.0."""
 
     platform = "facebook"
     base_preview_url = "https://www.facebook.com"
@@ -196,7 +127,9 @@ class MetaFacebookPublisher(_BaseSocialAdapter):
         token = str(getattr(settings, "meta_access_token", "") or "").strip()
         page_id = str(getattr(settings, "meta_page_id", "") or "").strip()
         tags_str = " ".join(
-            t if str(t).startswith("#") else f"#{t}" for t in meta.get("hashtags", []) if str(t).strip()
+            t if str(t).startswith("#") else f"#{t}"
+            for t in meta.get("hashtags", [])
+            if str(t).strip()
         )
         description = f"{meta.get('caption', '')}\n\n{tags_str}".strip()
         video_path_str = str(getattr(output, "path", "") or "")
@@ -204,11 +137,19 @@ class MetaFacebookPublisher(_BaseSocialAdapter):
 
         try:
             with httpx.Client(timeout=60.0) as client:
-                endpoint = f"{_META_GRAPH_BASE}/{page_id}/videos"
-                data = {"access_token": token, "description": description, "title": meta.get("title", "")}
+                endpoint = f"{_META_GRAPH_BASE}/{page_id}/video_reels"
+                data = {
+                    "access_token": token,
+                    "description": description,
+                    "title": meta.get("title", ""),
+                }
                 if video_path_str and Path(video_path_str).is_file():
                     with Path(video_path_str).open("rb") as fh:
-                        resp = client.post(endpoint, data=data, files={"source": (Path(video_path_str).name, fh, "video/mp4")})
+                        resp = client.post(
+                            endpoint,
+                            data=data,
+                            files={"source": (Path(video_path_str).name, fh, "video/mp4")},
+                        )
                 elif video_url:
                     data["file_url"] = video_url
                     resp = client.post(endpoint, data=data)
@@ -225,7 +166,9 @@ class MetaFacebookPublisher(_BaseSocialAdapter):
                     success=True,
                     platform=self.platform,
                     post_id=post_id,
-                    post_url=f"https://www.facebook.com/{post_id}" if post_id else self.base_preview_url,
+                    post_url=f"https://www.facebook.com/{post_id}"
+                    if post_id
+                    else self.base_preview_url,
                     raw={"mode": "graph_api", **payload},
                 )
         except Exception as exc:
@@ -235,7 +178,7 @@ class MetaFacebookPublisher(_BaseSocialAdapter):
 
 @register_publisher
 class MetaInstagramPublisher(_BaseSocialAdapter):
-    """Instagram Reels publisher via Meta Graph API v21.0 or browser_queue."""
+    """Instagram Reels publisher via Meta Graph API v21.0."""
 
     platform = "instagram"
     base_preview_url = "https://www.instagram.com"
@@ -253,7 +196,9 @@ class MetaInstagramPublisher(_BaseSocialAdapter):
         token = str(getattr(settings, "meta_access_token", "") or "").strip()
         ig_id = str(getattr(settings, "instagram_business_id", "") or "").strip()
         tags_str = " ".join(
-            t if str(t).startswith("#") else f"#{t}" for t in meta.get("hashtags", []) if str(t).strip()
+            t if str(t).startswith("#") else f"#{t}"
+            for t in meta.get("hashtags", [])
+            if str(t).strip()
         )
         caption = f"{meta.get('caption', '')}\n\n{tags_str}".strip()
         video_url = str(meta.get("video_url") or "")
@@ -277,6 +222,46 @@ class MetaInstagramPublisher(_BaseSocialAdapter):
                 )
                 create_resp.raise_for_status()
                 creation_id = str(create_resp.json().get("id") or "")
+                if not creation_id:
+                    return PublishResult(
+                        success=False,
+                        platform=self.platform,
+                        error="Instagram Graph API did not return a creation_id",
+                    )
+
+                max_attempts = 10
+                status_code = ""
+                for attempt in range(max_attempts):
+                    status_resp = client.get(
+                        f"{_META_GRAPH_BASE}/{creation_id}",
+                        params={"fields": "status_code", "access_token": token},
+                    )
+                    status_resp.raise_for_status()
+                    status_payload = status_resp.json()
+                    status_code = str(status_payload.get("status_code") or "").upper()
+                    if status_code == "FINISHED":
+                        break
+                    if status_code in {"ERROR", "EXPIRED"}:
+                        return PublishResult(
+                            success=False,
+                            platform=self.platform,
+                            error=(
+                                f"Instagram media container failed with status_code={status_code}"
+                            ),
+                            raw={"creation_id": creation_id, **status_payload},
+                        )
+                    if attempt < max_attempts - 1:
+                        time.sleep(2.0)
+
+                if status_code != "FINISHED":
+                    return PublishResult(
+                        success=False,
+                        platform=self.platform,
+                        error=(
+                            "Instagram media container did not finish processing "
+                            f"(last status_code={status_code or 'UNKNOWN'})"
+                        ),
+                    )
 
                 pub_resp = client.post(
                     f"{_META_GRAPH_BASE}/{ig_id}/media_publish",
@@ -317,7 +302,7 @@ class TikTokPublisher(_BaseSocialAdapter):
 
 @register_publisher
 class XPublisher(_BaseSocialAdapter):
-    """X (Twitter) Media Upload API & browser_queue adapter."""
+    """X (Twitter) Media Upload API adapter."""
 
     platform = "x"
     base_preview_url = "https://x.com"
@@ -331,7 +316,7 @@ class XPublisher(_BaseSocialAdapter):
 
     @staticmethod
     def prepare_x_clip(src_path: Path, out_path: Path, max_seconds: float = 59.5) -> Path:
-        """Probe video duration via ffprobe and trim to max_seconds only if duration > max_seconds."""
+        """Probe duration via ffprobe and trim to max_seconds only if duration > max_seconds."""
         src = Path(src_path)
         dst = Path(out_path)
         if not src.is_file():
@@ -377,11 +362,3 @@ class XPublisher(_BaseSocialAdapter):
             check=True,
         )
         return dst
-
-    def _build_browser_queue_extra(self, output: Any, meta: dict[str, Any]) -> dict[str, Any]:
-        clip_path = meta.get("clip_path") or str(getattr(output, "path", "") or "")
-        return {
-            "clip_path": clip_path,
-            "hook_tweet": meta.get("hook_tweet") or meta.get("caption") or meta.get("title") or "",
-            "first_reply": meta.get("first_reply") or "",
-        }

@@ -493,13 +493,13 @@ def test_process_project_healing_full_auto_skips_tts(engine, session, tmp_path, 
     SessionMaker = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False, future=True)
     res = studio.process_project(proj.id, session_factory=SessionMaker)
     assert res is not None
-    assert res.status == ProjectStatus.APPROVED.value
+    assert res.status == ProjectStatus.AWAITING_REVIEW.value
     assert res.output_id is not None
 
     session.expire_all()
     out_row = session.get(Output, res.output_id)
     assert out_row is not None
-    assert out_row.status == "picked"
+    assert out_row.status == "draft"
 
 
 def test_scheduler_daily_archival_job_runs_cleanly(engine, monkeypatch):

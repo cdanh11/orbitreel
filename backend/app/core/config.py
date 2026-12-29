@@ -46,7 +46,7 @@ class Settings(BaseSettings):
     gemini_fallback_model: str = "gemini-3.5-flash-lite"
     ai_image_fallback_enabled: bool = True
 
-    flow_enabled: bool = True
+    flow_enabled: bool = False
     flow_cli_bin: str = "gflow"
     flow_cdp_port: int = 9222
     flow_daily_credit_limit: int = 50
@@ -76,6 +76,11 @@ class Settings(BaseSettings):
     public_base_url: str = "http://127.0.0.1:8000"
     db_backup_keep_days: int = 14
     tmp_cleanup_days: int = 3
+    social_publish_enabled: bool = False
+    commerce_auto_inject: bool = False
+    api_auth_token: str = ""
+    max_upload_mb: int = 200
+    disk_cap_gb: float = 10.0
     meta_access_token: str = ""
     meta_page_id: str = ""
     instagram_business_id: str = ""
@@ -131,15 +136,7 @@ class Settings(BaseSettings):
             if found:
                 return found
 
-        direct_candidates = [
-            r"D:\DevCache\ms-playwright\chromium-1259\chrome-win64\chrome.exe",
-        ]
-        for path_str in direct_candidates:
-            if Path(path_str).is_file():
-                return path_str
-
         playwright_roots = [
-            Path(r"D:\DevCache\ms-playwright"),
             Path(os.environ.get("PLAYWRIGHT_BROWSERS_PATH", ""))
             if os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
             else None,

@@ -1,34 +1,31 @@
 ---
 name: daily-mission
 description: >-
-  Run OrbitReel's complete daily animated video production and YouTube publishing
-  workflow when the user says "thực hiện nhiệm vụ hôm nay" or asks to execute
-  today's content mission.
+  Run OrbitReel's daily $0 local simulation video production and Admin Review
+  Queue staging workflow when the user says "thực hiện nhiệm vụ hôm nay" or asks
+  to execute today's content mission.
 ---
 
-# Daily Mission (`thực hiện nhiệm vụ hôm nay`) — v6 Dual-Engine (`Flow` + `$0 explainer-video`)
+# Daily Mission (`thực hiện nhiệm vụ hôm nay`) — `$0` Local Simulation & Admin Review Queue
 
-## Dual-Engine Strategy
-Combine **Google Flow real-motion AI** (using the monthly 1,000-credit budget) with **`doorlessai/explainer-video`** (`132` deterministic Three.js/Canvas templates at **`$0` AI generation cost**) so channels publish high-volume, visually distinct content every day.
+## Strategy
+Use **`doorlessai/explainer-video`** (`132` deterministic Three.js/Canvas templates at **`$0` AI generation cost**) combined with local **Cutroom** mastering, then stage finished videos into the **Admin Review Queue (`awaiting_review`)** for human inspection before any publishing.
 
-### Track A — Google Flow Real-Motion (`100 credits/day`)
-- **Daily Target**: `2 videos/day × 50 credits = 100 credits/day` (`5 clips × 8s` per video via `gflow video i2v --aspect 9:16 --model veo-lite --browser-visibility headed --no-max-credits`).
-- **Locked Visual Style**: **Style 3 — Modern HD-2D Isometric Pixel Art** (reference: `cutroom_demos/style_lookbook/style_3_pixel.jpg`, crisp 32-bit pixel clusters, warm volumetric light bloom, varied camera angles/zooms).
-- **Content Mix (2 lines/day)**:
-  1. **Video 1 — Psychology / What-If Twist**: Fast-paced hook, visual metaphor, surprising twist ending.
-  2. **Video 2 — Modern Relatable / Healing Slice-of-Life**: Cozy urban/night atmosphere, relatable everyday emotion or comedic payoff.
-- **Character & World Lock**: Generate 5 `9:16` Nano Banana keyframes with strict character/outfit/palette consistency and varied camera angles (low-angle, isometric, macro, over-the-shoulder, pull-back).
-
-### Track B — `doorlessai/explainer-video` (`$0` AI Generation Cost, Unlimited)
+### Track — `doorlessai/explainer-video` (`$0` AI Generation Cost)
 - **Daily Target**: `1–2 videos/day` using the `132` deterministic templates in `engines/explainer-video/styles/` (e.g., `kurzgesagt-cosmos`, `domino-chain-3d`, `vox-halftone`, `lemmino-noir-dossier`, `stat-chart-race`, `viral-retention-hook`, `wealth-scale-skyscraper`).
 - **Render Pipeline**: Render `9:16` (`1080x1920`, `30fps`) via `CHROME_PATH` + `engines/explainer-video/core/render/render-video.mjs` and verify layout with `readcheck.mjs`.
 
-## Unified Dual-Channel Localization & Auto-Publish (`Public`)
+## Dual-Channel Localization & Admin Review Queue (`awaiting_review`)
 1. **Dual-Language Narration (`gemini-3.8-flash-tts`)**:
-   - From each finished visual master (Track A or Track B), synthesize **US English (`en`)** and **JP Japanese (`ja`)** voiceovers via `gemini-3.8-flash-tts` (`Kore` / expressive storytelling style).
+   - From each finished visual master, synthesize **US English (`en`)** and **JP Japanese (`ja`)** voiceovers via `gemini-3.8-flash-tts` (`Kore` / expressive storytelling style).
 2. **Master via Cutroom**:
-   - Assemble clips (`1080x1920`, `30fps`, `0.35s` `xfade=fade` for Flow), strip raw Veo audio, mux localized `voice.wav`, mix mood-matched music bed, and polish via **Cutroom** (`--model medium --no-cards`, clean karaoke captions at `y = 0.83`, `scale = 0.90`, `-14 LUFS`).
-   - Verify `ffprobe`, `volumedetect`, and visual keyframes before publishing.
-3. **Auto-Publish (`Public`) & Report**:
-   - Automatically publish the US English edition as **Public** to `B1 @noisewhite-p2b` and the JP Japanese edition as **Public** to `B3 @izkazu` via the connected YouTube OAuth pipeline.
-   - Check remaining balance via `gflow credits list` and return a concise Vietnamese report with MP4 paths, YouTube links, and credits remaining.
+   - Assemble clips (`1080x1920`, `30fps`), mux localized `voice.wav`, mix mood-matched music bed, and polish via **Cutroom** (`--model medium --no-cards`, clean karaoke captions at `y = 0.83`, `scale = 0.90`, `-14 LUFS`).
+   - Verify `ffprobe`, `volumedetect`, and visual keyframes before staging.
+3. **Stage to Admin Review Queue (`awaiting_review`) & Report**:
+   - Stage the rendered US English and JP Japanese editions into the **Admin Review Queue** with status `awaiting_review` (do **not** auto-publish as `Public` to YouTube).
+   - Return a concise Vietnamese report with clickable local `.mp4` paths, QA check results, and queue status (`awaiting_review`) so an operator can review and approve them in the Admin Review Queue.
+
+### Pacing & Anti-Monotony Rule
+- **`explainer-video` Pacing**: Prefer multi-stage / continuous physical-progression templates (`domino-chain-3d`, `crash-physics-3d`, `wealth-scale-skyscraper`, `stat-chart-race`, `kurzgesagt-cosmos`, multi-beat explainers) over single-object ambient shaders (`blackhole-glsl`, `quantum-fluid-shader`). Never slow rendered footage past `setpts=1.15*PTS`; match script word count to native animation length or combine multiple complementary scenes.
+- **Creative Log & Anti-Repetition**: After every run, record its mode/prompt/arena/palette/scale fingerprint in `data/autopilot_12h_state.json`, and check recent entries before starting the next video so consecutive videos always vary in mechanic, arena shape, or visual theme.
+- **Local Spot-Check**: Always include clickable local `.mp4` links in the final report for optional spot-checking prior to Admin Review Queue approval.

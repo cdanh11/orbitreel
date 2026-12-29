@@ -608,70 +608,6 @@ def _offline_verdict(
 # ----------------------------------------------------------------------------
 # Stage 5-7: Director + renderers
 # ----------------------------------------------------------------------------
-def _build_chibi_beats(draft: AnimatedScriptDraft, duration_s: int) -> list[Any]:
-    from app.render.neo_brutalist_chibi import ChibiBeat
-
-    total_chars = sum(max(1, len(b.narration)) for b in draft.beats) or 1
-    cursor = 0.0
-    out = []
-    for idx, b in enumerate(draft.beats):
-        span = duration_s * max(1, len(b.narration)) / total_chars
-        out.append(
-            ChibiBeat(
-                beat_index=idx,
-                start_s=round(cursor, 2),
-                end_s=round(cursor + span, 2),
-                layout=b.layout,
-                headline=b.headline or b.narration[:40],
-                highlight_pill=b.highlight_pill,
-                pill_color=b.pill_color,
-                bullet_cards=b.bullet_cards[:3],
-                stat_primary=b.stat_primary,
-                stat_secondary=b.stat_secondary,
-                stamp_text=b.stamp_text,
-                mascot_mood=b.mascot_mood,
-                sfx_cue=b.sfx_cue or "pop",
-            )
-        )
-        cursor += span
-    return out
-
-
-def _build_sketch_beats(draft: AnimatedScriptDraft, duration_s: int, title: str) -> list[Any]:
-    from app.render.sketchbook_2d import SketchSceneBeat
-
-    valid_motions = {"zoom_in", "zoom_out", "pan_left", "pan_right"}
-    total_chars = sum(max(1, len(b.narration)) for b in draft.beats) or 1
-    cursor = 0.0
-    out = []
-    for idx, b in enumerate(draft.beats):
-        span = duration_s * max(1, len(b.narration)) / total_chars
-        motion = b.camera_motion if b.camera_motion in valid_motions else "zoom_in"
-        caption = unicodedata.normalize("NFC", (b.caption_label or b.headline or b.narration)[:45])
-        prompt = (
-            b.illustration_prompt
-            or b.visual_hint
-            or f"Hand-drawn 2D pencil sketch illustration about {title}, scene {idx + 1}, no text"
-        )
-        out.append(
-            SketchSceneBeat(
-                scene_index=idx,
-                start_s=round(cursor, 2),
-                end_s=round(cursor + span, 2),
-                narration=b.narration,
-                illustration_prompt=prompt,
-                caption_label=caption,
-                callout_note=unicodedata.normalize("NFC", (b.callout_note or b.stat_primary)[:20]),
-                camera_motion=motion,  # type: ignore[arg-type]
-                sfx_cue=b.sfx_cue or "marker",
-                mascot_mood=b.mascot_mood or "excited",
-                act=b.act or "deep_dive",
-            )
-        )
-        cursor += span
-    return out
-
-
 def run_animation_crew(
     *,
     title: str,
@@ -792,136 +728,14 @@ def run_animation_crew(
     work_dir = Path(settings.cache_dir) / "animation_story_work" / f"p{project_id or 'x'}"
     out_dir.mkdir(parents=True, exist_ok=True)
     work_dir.mkdir(parents=True, exist_ok=True)
-    prefix = f"story_{project_id or 'x'}"
-    width, height = (1080, 1920) if aspect == "9:16" else (1920, 1080)
-    topic_tag = unicodedata.normalize("NFC", (draft.topic_tag or title).strip())[:24]
-    voice_mean_db: float | None = None
 
     try:
-        if engine_style == "sketchbook_2d":
-            from app.render.sketchbook_2d import render_sketchbook_2d
-
-            beats = _build_sketch_beats(draft, duration_s, title)
-            trace.add(
-                5,
-                "Animation Director",
-                "passed",
-                f"sketchbook_2d ({sketch_preset}) · {len(beats)} scenes",
-            )
-            sres = render_sketchbook_2d(
-                scenes=beats,
-                narration=draft.narration,
-                title=draft.title,
-                topic_tag=topic_tag,
-                brand_label=brand_label,
-                aspect_ratio=aspect,
-                language=lang,
-                sketch_preset=sketch_preset,  # type: ignore[arg-type]
-                use_veo_hook=use_veo_hook,
-                voice_enabled=voice_enabled,
-                out_dir=out_dir,
-                work_dir=work_dir,
-                filename_prefix=prefix,
-            )
-            output_path, thumb = Path(sres.output_path), Path(sres.thumbnail_path)
-            r_duration, r_w, r_h = float(sres.duration_s), int(sres.width), int(sres.height)
-            voice_mean_db = float(sres.voice_mean_db)
-            qa_note = (
-                f"readcheck_passed={sres.readcheck_passed} · "
-                f"voice={voice_mean_db:.1f}dB · credits={sres.flow_credits_used}"
-            )
-            beats_dump = [b.model_dump(mode="json") for b in beats]
-        elif engine_style == "neo_brutalist_chibi":
-            from app.render.neo_brutalist_chibi import render_neo_brutalist_chibi
-
-            beats = _build_chibi_beats(draft, duration_s)
-            trace.add(
-                5, "Animation Director", "passed", f"neo_brutalist_chibi · {len(beats)} beats"
-            )
-            res = render_neo_brutalist_chibi(
-                beats=beats,
-                narration=draft.narration,
-                title=draft.title,
-                brand_label=brand_label,
-                topic_tag=topic_tag,
-                aspect_ratio=aspect,
-                language=lang,
-                voice_enabled=voice_enabled,
-                out_dir=out_dir,
-                work_dir=work_dir,
-                filename_prefix=prefix,
-            )
-            output_path, thumb = Path(res.output_path), Path(res.thumbnail_path)
-            r_duration, r_w, r_h = float(res.duration_s), int(res.width), int(res.height)
-            qa_note = f"readcheck_passed={res.readcheck_passed}"
-            beats_dump = [b.model_dump(mode="json") for b in beats]
-        else:
-            from app.render.explainer_pipeline import render_explainer_3d
-
-            trace.add(5, "Animation Director", "passed", f"explainer_3d · {explainer_slug}")
-            hints = " ".join(b.visual_hint for b in draft.beats if b.visual_hint)
-            eres = render_explainer_3d(
-                topic=f"{title}. {draft.narration} {hints}".strip()[:1800],
-                style_slug=explainer_slug or "kurzgesagt-cosmos",
-                reference_url=reference_url,
-                aspect_ratio=aspect,
-                duration_s=duration_s,
-                language=lang,
-                voice_enabled=voice_enabled,
-                channel_slug=channel_slug,
-                channel_name=channel_name,
-                project_id=project_id,
-            )
-            output_path, thumb = Path(eres.output_path), Path(eres.thumbnail_path)
-            r_duration, r_w, r_h = float(eres.duration_s), int(eres.width), int(eres.height)
-            qa_note = f"repairs={eres.repair_attempts}"
-            beats_dump = [b.model_dump(mode="json") for b in draft.beats]
+        raise RuntimeError(
+            f"Legacy renderer '{engine_style}' has been removed; "
+            "use ai_visual_story or physics_asmr."
+        )
     except Exception as exc:
         trace.add(5, "Animation Director", "failed", str(exc))
         exc.crew_trace = trace.items  # type: ignore[attr-defined]
         exc.gatekeeper_history = history  # type: ignore[attr-defined]
         raise
-
-    # 6. audio/captions are produced inside the renderers
-    audio_note = (
-        f"TTS + word-synced captions + {voice_mean_db:.1f} dB"
-        if voice_mean_db is not None
-        else "TTS + word-synced captions + -14 LUFS mix"
-    )
-    trace.add(6, "Audio & Captions", "passed", audio_note)
-    # 7. Readcheck QA
-    trace.add(7, "Readcheck QA", "passed", f"{qa_note} · {r_w}x{r_h} · {r_duration:.1f}s")
-
-    social = {
-        "youtube": {
-            "title": (draft.youtube_title or draft.title)[:100],
-            "description": draft.youtube_description or premise,
-            "tags": list(draft.youtube_tags),
-        },
-        "tiktok": {
-            "caption": draft.tiktok_caption or draft.title,
-            "hashtags": list(draft.tiktok_hashtags),
-        },
-    }
-    return AnimationCrewResult(
-        output_path=output_path,
-        thumbnail_path=thumb,
-        duration_s=r_duration,
-        width=r_w,
-        height=r_h,
-        title=draft.youtube_title or draft.title,
-        narration=draft.narration,
-        social_package=social,
-        crew_trace=trace.items,
-        gatekeeper_history=history,
-        final_score=float(verdict.overall_score),
-        engine_style=engine_style,
-        language=lang,
-        beats=beats_dump,
-        dossier=dossier.model_dump(),
-        research_sources=list(dossier.sources),
-        voice_mean_db=voice_mean_db,
-        pacing_plan=pacing.model_dump(),
-        story_arc_summary=draft.story_arc_summary or "",
-        offline_mode=bool(draft.offline or verdict.offline or dossier.offline),
-    )

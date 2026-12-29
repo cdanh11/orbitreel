@@ -144,12 +144,16 @@ def build_monetization_block(session: Session, channel: Channel) -> dict[str, An
     if not disclosure:
         disclosure = default_disclosure_for_region(region, channel.language)
 
-    footer = "\n".join(lines) + f"\n{disclosure}"
-    pinned_comment = f"{lines[0]}\n{disclosure}"
+    footer = f"{disclosure}\n" + "\n".join(lines)
+    pinned_comment = f"{disclosure}\n{lines[0]}"
     yt_pinned = pinned_comment
     fb_pinned = pinned_comment
-    x_first_reply = f"{lines[0]} — {disclosure}"
-    ig_bio_cta = f"Link in bio: {primary_label} ({primary_url})" if primary_url else f"Link in bio: {primary_label}"
+    x_first_reply = f"{disclosure} — {lines[0]}"
+    ig_bio_cta = (
+        f"Link in bio: {primary_label} ({primary_url})"
+        if primary_url
+        else f"Link in bio: {primary_label}"
+    )
 
     return {
         "description_footer": footer,

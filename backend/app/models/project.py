@@ -72,6 +72,17 @@ class ProductionProject(IdMixin, TimestampMixin, Base):
     )
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
+    pillar: Mapped[str] = mapped_column(
+        String(60), default="general", server_default="general", nullable=False
+    )
+    series_slug: Mapped[str] = mapped_column(
+        String(120), default="", server_default="", nullable=False
+    )
+    episode_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    contains_synthetic_media: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="0", nullable=False
+    )
+
     scenes: Mapped[list["ProjectScene"]] = relationship(
         back_populates="project",
         cascade="all, delete-orphan",

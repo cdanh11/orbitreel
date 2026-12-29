@@ -28,6 +28,8 @@ inbox/
 data/*.db*
 data/backups/
 data/flow_credits.json
+data/flow_series_packs.json
+data/flow_studio_config.json
 data/flow_project_id.txt
 data/*client_secret*.json
 **/.vite/
