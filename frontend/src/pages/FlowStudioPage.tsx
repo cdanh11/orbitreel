@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
+  IconBolt,
+  IconCalendar,
   IconCheck,
   IconCopy,
   IconExternal,
   IconLayers,
+  IconSearch,
   IconSparkles,
   IconTrash,
 } from '../components/Icons'
@@ -23,14 +26,22 @@ import {
 } from '../components/ui'
 import {
   deleteFlowSeries,
+  discoverFlowTopics,
   generateFlowSeries,
   getFlowSeriesList,
+  runDailyFlowPrepNow,
   toggleFlowSceneDone,
+  updateFlowAutoprepConfig,
   type FlowActionType,
+  type FlowArchetypeInfo,
+  type FlowChannelRotation,
   type FlowCreditBudget,
+  type FlowDailyAutoprepConfig,
   type FlowFormatMode,
   type FlowScenePrompt,
+  type FlowScheduleSlot,
   type FlowSeriesPack,
+  type FlowTopicCandidate,
   type FlowUsageStep,
 } from '../lib/api'
 
@@ -70,10 +81,17 @@ function actionBadgeMeta(action: FlowActionType): { label: string; tone: BadgeTo
   return { label: 'Anchor Ref (Image-to-Video)', tone: 'violet' }
 }
 
+function slotBadgeMeta(slot: FlowScheduleSlot): { label: string; tone: BadgeTone } | null {
+  if (slot === 'daily_50cr') return { label: 'Hằng ngày 50 cr', tone: 'amber' }
+  if (slot === 'weekend_longform') return { label: 'Video Dài cuối tuần', tone: 'violet' }
+  return null
+}
+
 function formatPackAsMarkdown(pack: FlowSeriesPack): string {
   const lines: string[] = [
     `# ${pack.title} (${pack.market_region} · ${pack.week_label} · EP${String(pack.episode_number).padStart(2, '0')})`,
     '',
+    `- Slot: ${pack.schedule_slot} | Archetype: ${pack.archetype} | Score: ${pack.topic_score}/100`,
     `- Format: ${pack.format_mode} (${pack.aspect_ratio})`,
     `- Credit estimate: ${pack.credit_estimate} cr (${pack.flow_clip_count} Flow clips)`,
     `- Synthetic Media Disclosure: containsSyntheticMedia = ${pack.contains_synthetic_media}`,
@@ -111,18 +129,29 @@ export function FlowStudioPage() {
   const toast = useToast()
   const [packs, setPacks] = useState<FlowSeriesPack[]>([])
   const [budget, setBudget] = useState<FlowCreditBudget | null>(null)
+  const [autoprep, setAutoprep] = useState<FlowDailyAutoprepConfig | null>(null)
+  const [archetypes, setArchetypes] = useState<FlowArchetypeInfo[]>([])
   const [guideFallback, setGuideFallback] = useState<FlowUsageStep[]>([])
   const [selectedId, setSelectedId] = useState<string>('')
   const [filterRegion, setFilterRegion] = useState<'ALL' | 'US' | 'JP'>('ALL')
   const [loading, setLoading] = useState(true)
-  const [generating, setGenerating] = useState(false)
-  const [showGuide, setShowGuide] = useState(true)
+  const [showGuide, setShowGuide] = useState(false)
   const [togglingScene, setTogglingScene] = useState<number | null>(null)
 
-  const [genRegion, setGenRegion] = useState<'US' | 'JP'>('US')
-  const [genFormat, setGenFormat] = useState<FlowFormatMode>('short_3d')
-  const [themeHint, setThemeHint] = useState('')
-  const [useAi, setUseAi] = useState(false)
+  // Daily 50-cr auto-prep controls
+  const [savingAutoprep, setSavingAutoprep] = useState(false)
+  const [runningDaily, setRunningDaily] = useState(false)
+  const [creatingWeekend, setCreatingWeekend] = useState(false)
+
+  // Topic Discovery Brain controls
+  const [topicRegion, setTopicRegion] = useState<'US' | 'JP'>('US')
+  const [topicArchetype, setTopicArchetype] = useState<string>('')
+  const [topicFormat, setTopicFormat] = useState<FlowFormatMode>('short_3d')
+  const [topicKeyword, setTopicKeyword] = useState('')
+  const [topicUseAi, setTopicUseAi] = useState(false)
+  const [discovering, setDiscovering] = useState(false)
+  const [candidates, setCandidates] = useState<FlowTopicCandidate[]>([])
+  const [generatingTopicId, setGeneratingTopicId] = useState<string | null>(null)
 
   const loadData = useCallback(
     async (preferId?: string) => {
@@ -130,6 +159,8 @@ export function FlowStudioPage() {
         const res = await getFlowSeriesList()
         setPacks(res.items)
         setBudget(res.budget)
+        setAutoprep(res.autoprep)
+        setArchetypes(res.archetypes)
         setGuideFallback(res.default_usage_guide)
         setSelectedId((prev) => {
           if (preferId && res.items.some((p) => p.id === preferId)) return preferId
@@ -137,7 +168,7 @@ export function FlowStudioPage() {
           return res.items[0]?.id ?? ''
         })
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : 'Không tải được kịch bản Flow tuần')
+        toast.error(err instanceof Error ? err.message : 'Không tải được kịch bản Flow')
       } finally {
         setLoading(false)
       }
@@ -145,9 +176,38 @@ export function FlowStudioPage() {
     [toast],
   )
 
+  const runTopicDiscovery = useCallback(
+    async (opts?: { region?: 'US' | 'JP'; silent?: boolean }) => {
+      const region = opts?.region ?? topicRegion
+      setDiscovering(true)
+      try {
+        const res = await discoverFlowTopics({
+          market_region: region,
+          archetype: topicArchetype || undefined,
+          format_mode: topicFormat,
+          keyword: topicKeyword.trim(),
+          limit: 6,
+          use_ai: topicUseAi,
+        })
+        setCandidates(res.candidates)
+        if (!opts?.silent) {
+          toast.success(`Đã tìm thấy ${res.candidates.length} chủ đề tiềm năng cho ${region}`)
+        }
+      } catch (err) {
+        if (!opts?.silent) {
+          toast.error(err instanceof Error ? err.message : 'Không quét được chủ đề mới')
+        }
+      } finally {
+        setDiscovering(false)
+      }
+    },
+    [topicRegion, topicArchetype, topicFormat, topicKeyword, topicUseAi, toast],
+  )
+
   useEffect(() => {
     void loadData()
-  }, [loadData])
+    void runTopicDiscovery({ region: 'US', silent: true })
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const visiblePacks = useMemo(() => {
     if (filterRegion === 'ALL') return packs
@@ -175,25 +235,91 @@ export function FlowStudioPage() {
     }
   }
 
-  async function handleGenerate() {
-    setGenerating(true)
+  async function handleSaveAutoprep() {
+    if (!autoprep) return
+    setSavingAutoprep(true)
+    try {
+      const updated = await updateFlowAutoprepConfig({
+        daily_autoprep_enabled: autoprep.daily_autoprep_enabled,
+        daily_prep_hour: autoprep.daily_prep_hour,
+        daily_prep_minute: autoprep.daily_prep_minute,
+        channel_rotation: autoprep.channel_rotation,
+        preferred_archetype: autoprep.preferred_archetype,
+        use_ai_discovery: autoprep.use_ai_discovery,
+      })
+      setAutoprep(updated)
+      toast.success('Đã lưu lịch tự động chuẩn bị gói 50 credit mỗi ngày!')
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Không lưu được cấu hình tự động')
+    } finally {
+      setSavingAutoprep(false)
+    }
+  }
+
+  async function handleRunDailyNow(force = false) {
+    setRunningDaily(true)
+    try {
+      const res = await runDailyFlowPrepNow(force)
+      if (res.pack) {
+        setFilterRegion('ALL')
+        await loadData(res.pack.id)
+      }
+      if (res.created && res.pack) {
+        toast.success(
+          `Đã chuẩn bị gói 50 cr hôm nay (${res.pack.market_region}): ${res.pack.title}`,
+        )
+      } else {
+        toast.info('Hôm nay đã có gói 50 credit sẵn sàng — bấm Đổi chủ đề nếu muốn tạo thêm.')
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Không tạo được gói 50 cr hôm nay')
+    } finally {
+      setRunningDaily(false)
+    }
+  }
+
+  async function handleCreateWeekendLongform() {
+    setCreatingWeekend(true)
     try {
       const created = await generateFlowSeries({
-        market_region: genRegion,
-        format_mode: genFormat,
-        theme_hint: themeHint.trim(),
-        use_ai: useAi,
+        market_region: topicRegion,
+        format_mode: 'hybrid_longform',
+        schedule_slot: 'weekend_longform',
+        archetype: topicArchetype || undefined,
+        theme_hint: topicKeyword.trim(),
+        use_ai: topicUseAi,
       })
-      setThemeHint('')
       setFilterRegion('ALL')
       await loadData(created.id)
       toast.success(
-        `Đã tạo Series ${created.market_region} EP${String(created.episode_number).padStart(2, '0')} (${created.credit_estimate} cr)`,
+        `Đã lên tập Video Dài cuối tuần (${created.market_region} · ${created.credit_estimate} cr + Local Sim 0 cr)`,
       )
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Không thể tạo series mới')
+      toast.error(err instanceof Error ? err.message : 'Không tạo được tập Video Dài')
     } finally {
-      setGenerating(false)
+      setCreatingWeekend(false)
+    }
+  }
+
+  async function handleBuildFromTopic(candidate: FlowTopicCandidate) {
+    setGeneratingTopicId(candidate.topic_id)
+    try {
+      const slot: FlowScheduleSlot =
+        topicFormat === 'hybrid_longform' ? 'weekend_longform' : 'adhoc'
+      const created = await generateFlowSeries({
+        market_region: candidate.market_region,
+        format_mode: topicFormat,
+        schedule_slot: slot,
+        topic_candidate: candidate,
+      })
+      setFilterRegion('ALL')
+      await loadData(created.id)
+      void runTopicDiscovery({ region: candidate.market_region, silent: true })
+      toast.success(`Đã dựng kịch bản Flow đầy đủ cho "${candidate.title}"`)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Không dựng được kịch bản từ chủ đề này')
+    } finally {
+      setGeneratingTopicId(null)
     }
   }
 
@@ -223,12 +349,15 @@ export function FlowStudioPage() {
   }
 
   const guideSteps = activePack?.usage_guide?.length ? activePack.usage_guide : guideFallback
+  const monthlyPct = budget
+    ? Math.min(100, Math.round((budget.month_longform_planned_credits / budget.monthly_reserve_limit) * 100))
+    : 0
 
   return (
     <PageShell
-      title="Kịch bản Flow Tuần"
-      badge={<Badge tone="violet">Thủ công 1 lần/tuần · An toàn tài khoản</Badge>}
-      subtitle="Mỗi tuần mở 1 lần → chọn hoặc tạo Series → Copy & Paste Character/Location Anchor rồi dán lần lượt từng cảnh nối tiếp trên Google Flow Web."
+      title="Kịch bản Flow · Hằng ngày & Cuối tuần"
+      badge={<Badge tone="violet">Tự chuẩn bị Prompt · Copy-Paste An toàn 0% Ban</Badge>}
+      subtitle="Quản lý tách bạch gói 50 credit/ngày (không cộng dồn) và kho 1,000 credit/tháng cho Video Dài cuối tuần, kèm bộ não săn chủ đề không trùng lặp."
       actions={
         <>
           <a
@@ -253,36 +382,237 @@ export function FlowStudioPage() {
       }
     >
       <div className="space-y-6">
+        {/* Dual Credit Bucket Cockpit */}
+        <div className="grid gap-5 lg:grid-cols-12">
+          <Card className="space-y-4 lg:col-span-7">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <IconBolt size={16} className="text-accent" />
+                <h2 className="text-sm font-medium text-ink">
+                  1. Gói 50 Credit Mỗi Ngày (Reset 24h · Tự động lên kịch bản sáng)
+                </h2>
+              </div>
+              {budget?.today_daily_pack_id ? (
+                <Badge tone={budget.today_daily_done ? 'emerald' : 'amber'}>
+                  {budget.today_daily_done
+                    ? `Hôm nay đã xong (${budget.today_daily_region} · 50/50 cr)`
+                    : `Sẵn sàng dán hôm nay (${budget.today_daily_region} · ${budget.today_daily_completed_credits}/${budget.today_daily_planned_credits} cr)`}
+                </Badge>
+              ) : (
+                <Badge tone="neutral">Hôm nay chưa tạo gói 50 cr</Badge>
+              )}
+            </div>
+
+            {autoprep ? (
+              <div className="grid gap-3 sm:grid-cols-12 sm:items-end">
+                <div className="sm:col-span-4">
+                  <Field label="Xoay vòng kênh mỗi ngày">
+                    <Select
+                      value={autoprep.channel_rotation}
+                      onChange={(e) =>
+                        setAutoprep({
+                          ...autoprep,
+                          channel_rotation: e.target.value as FlowChannelRotation,
+                        })
+                      }
+                    >
+                      <option value="alternate">Luân phiên US ↔ JP</option>
+                      <option value="US">Chỉ kênh US</option>
+                      <option value="JP">Chỉ kênh JP</option>
+                    </Select>
+                  </Field>
+                </div>
+                <div className="sm:col-span-3">
+                  <Field label="Giờ tự chuẩn bị (VN)">
+                    <Select
+                      value={String(autoprep.daily_prep_hour)}
+                      onChange={(e) =>
+                        setAutoprep({ ...autoprep, daily_prep_hour: Number(e.target.value) })
+                      }
+                    >
+                      {[6, 7, 8, 9, 10, 12, 18, 20].map((h) => (
+                        <option key={h} value={h}>
+                          {String(h).padStart(2, '0')}:{String(autoprep.daily_prep_minute).padStart(2, '0')}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                </div>
+                <div className="sm:col-span-5">
+                  <Field label="Thể loại ưu tiên">
+                    <Select
+                      value={autoprep.preferred_archetype}
+                      onChange={(e) =>
+                        setAutoprep({ ...autoprep, preferred_archetype: e.target.value })
+                      }
+                    >
+                      <option value="">Tự xoay tất cả 6 thể loại</option>
+                      {archetypes.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.label}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                </div>
+              </div>
+            ) : null}
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-edge/70 pt-3">
+              {autoprep ? (
+                <Toggle
+                  checked={autoprep.daily_autoprep_enabled}
+                  onChange={(v) => setAutoprep({ ...autoprep, daily_autoprep_enabled: v })}
+                  label="Tự động chuẩn bị sẵn 1 gói 50 cr mỗi sáng & gửi thông báo"
+                />
+              ) : (
+                <span />
+              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {budget?.today_daily_pack_id ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setSelectedId(budget.today_daily_pack_id!)}
+                  >
+                    Mở gói hôm nay
+                  </Button>
+                ) : null}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => void handleSaveAutoprep()}
+                  disabled={savingAutoprep || !autoprep}
+                >
+                  {savingAutoprep ? 'Đang lưu...' : 'Lưu lịch'}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={() => void handleRunDailyNow(Boolean(budget?.today_daily_pack_id))}
+                  disabled={runningDaily}
+                >
+                  <IconSparkles size={14} />
+                  <span>
+                    {runningDaily
+                      ? 'Đang tạo...'
+                      : budget?.today_daily_pack_id
+                        ? 'Đổi chủ đề 50 cr mới'
+                        : 'Chuẩn bị gói 50 cr hôm nay'}
+                  </span>
+                </Button>
+              </div>
+            </div>
+
+            <p className="text-[11px] leading-relaxed text-ink-mute">
+              An toàn tài khoản: OrbitReel tự động săn chủ đề, khóa nhân vật/bối cảnh và nhắc lịch mỗi sáng; bạn chỉ mất ~5 phút copy-paste 5 cảnh lên Flow Web rồi thả clip vào{' '}
+              <code className="font-mono text-ink-dim">inbox/</code> để hệ thống tự dựng & lên lịch.
+            </p>
+          </Card>
+
+          <Card className="flex flex-col justify-between space-y-4 lg:col-span-5">
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <IconCalendar size={16} className="text-ai" />
+                  <h2 className="text-sm font-medium text-ink">
+                    2. Kho 1,000 Credit Tháng (Video Dài Cuối Tuần)
+                  </h2>
+                </div>
+                <Badge tone="violet">{budget?.month_label ?? 'Tháng này'}</Badge>
+              </div>
+              <ProgressBar
+                value={monthlyPct}
+                label={`Đã lên kế hoạch ${budget?.month_longform_planned_credits ?? 0} / ${budget?.monthly_reserve_limit ?? 1000} cr (${budget?.month_longform_packs_count ?? 0} tập Long-Form)`}
+                tone="accent"
+              />
+              <div className="flex flex-wrap gap-2 font-mono text-[11px] text-ink-dim">
+                <Badge tone="emerald">
+                  Đã dán xong: {budget?.month_longform_completed_credits ?? 0} cr
+                </Badge>
+                <Badge tone="neutral">16:9 · 8 cảnh Flow (80 cr) + Local Sim 0 cr</Badge>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-edge/70 pt-3">
+              <span className="text-xs text-ink-dim">Dành cho cuối tuần kéo 8,000 giờ xem</span>
+              <Button
+                size="sm"
+                variant="ai"
+                onClick={() => void handleCreateWeekendLongform()}
+                disabled={creatingWeekend}
+              >
+                <IconLayers size={14} />
+                <span>
+                  {creatingWeekend
+                    ? 'Đang tạo...'
+                    : `Lên tập Video Dài (${topicRegion} · ~80 cr)`}
+                </span>
+              </Button>
+            </div>
+          </Card>
+        </div>
+
+        {/* Flexible Topic Discovery Brain */}
         <Card className="space-y-4">
-          <div className="grid gap-4 md:grid-cols-12 md:items-end">
-            <div className="md:col-span-3">
-              <Field label="Kênh mục tiêu">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <IconSearch size={16} className="text-accent" />
+              <h2 className="text-sm font-medium text-ink">
+                Bộ não Săn Chủ đề Tiềm năng (Chống trùng lặp · Chấm điểm Hook & Mở rộng Series)
+              </h2>
+            </div>
+            <Badge tone="emerald">6 thể loại · Đã lọc Brand-Safety & Lịch sử kênh</Badge>
+          </div>
+
+          <div className="grid gap-3 md:grid-cols-12 md:items-end">
+            <div className="md:col-span-2">
+              <Field label="Thị trường">
                 <Select
-                  value={genRegion}
-                  onChange={(e) => setGenRegion(e.target.value as 'US' | 'JP')}
+                  value={topicRegion}
+                  onChange={(e) => {
+                    const next = e.target.value as 'US' | 'JP'
+                    setTopicRegion(next)
+                    void runTopicDiscovery({ region: next, silent: true })
+                  }}
                 >
-                  <option value="US">US · What-If 3D (EN-US)</option>
-                  <option value="JP">JP · Precision Calm 3D (JA)</option>
+                  <option value="US">US (EN-US)</option>
+                  <option value="JP">JP (JA)</option>
                 </Select>
               </Field>
             </div>
             <div className="md:col-span-3">
-              <Field label="Định dạng Series">
+              <Field label="Thể loại nội dung">
                 <Select
-                  value={genFormat}
-                  onChange={(e) => setGenFormat(e.target.value as FlowFormatMode)}
+                  value={topicArchetype}
+                  onChange={(e) => setTopicArchetype(e.target.value)}
                 >
-                  <option value="short_3d">Short 3D (9:16 · ~50–60 cr)</option>
-                  <option value="hybrid_longform">Hybrid Long-Form 5–8p (16:9 · ~80 cr + Sim 0 cr)</option>
+                  <option value="">Tất cả 6 thể loại</option>
+                  {archetypes.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.label}
+                    </option>
+                  ))}
                 </Select>
               </Field>
             </div>
-            <div className="md:col-span-4">
-              <Field label="Gợi ý chủ đề (tuỳ chọn)" hint="Để trống = tự xoay vòng chống lặp">
+            <div className="md:col-span-2">
+              <Field label="Định dạng">
+                <Select
+                  value={topicFormat}
+                  onChange={(e) => setTopicFormat(e.target.value as FlowFormatMode)}
+                >
+                  <option value="short_3d">Short 50 cr (9:16)</option>
+                  <option value="hybrid_longform">Video Dài 80 cr (16:9)</option>
+                </Select>
+              </Field>
+            </div>
+            <div className="md:col-span-3">
+              <Field label="Từ khóa ngách (tuỳ chọn)">
                 <TextInput
-                  value={themeHint}
-                  onChange={(e) => setThemeHint(e.target.value)}
-                  placeholder="VD: Con lắc đồng bộ hoặc giọt nước 0G..."
+                  value={topicKeyword}
+                  onChange={(e) => setTopicKeyword(e.target.value)}
+                  placeholder="VD: ice, clock, robot, glass, 宇宙..."
                 />
               </Field>
             </div>
@@ -290,32 +620,83 @@ export function FlowStudioPage() {
               <Button
                 variant="primary"
                 className="w-full"
-                onClick={() => void handleGenerate()}
-                disabled={generating}
+                onClick={() => void runTopicDiscovery()}
+                disabled={discovering}
               >
-                <IconSparkles size={15} />
-                <span>{generating ? 'Đang tạo...' : 'Tạo Series Tuần'}</span>
+                <IconSearch size={14} />
+                <span>{discovering ? 'Đang quét...' : 'Quét chủ đề mới'}</span>
               </Button>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-edge/70 pt-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <Toggle
-              checked={useAi}
-              onChange={setUseAi}
-              label="Dùng Gemini AI viết kịch bản mới (tắt = dùng bộ mẫu chuẩn hóa tức thì)"
+              checked={topicUseAi}
+              onChange={setTopicUseAi}
+              label="Dùng Gemini AI săn ý tưởng mới (kèm danh sách cấm lặp tiêu đề đã làm)"
             />
-            {budget ? (
-              <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-ink-dim">
-                <Badge tone="neutral">Dự kiến tuần: {budget.planned_credits_this_week} cr</Badge>
-                <Badge tone="emerald">Đã dán xong: {budget.completed_credits_this_week} cr</Badge>
-                <Badge tone="amber">Mỗi ngày: {budget.daily_limit} cr</Badge>
-                <Badge tone="violet">Kho tháng: {budget.monthly_reserve_limit} cr</Badge>
-              </div>
-            ) : null}
+            <span className="text-[11px] text-ink-mute">
+              Bấm “Chọn → Lên kịch bản Flow” ở bất kỳ thẻ nào để sinh ngay Character/Location Anchor & 5–8 cảnh chi tiết.
+            </span>
           </div>
+
+          {candidates.length > 0 ? (
+            <div className="grid gap-3 md:grid-cols-2">
+              {candidates.map((cand) => (
+                <div
+                  key={cand.topic_id}
+                  className="flex flex-col justify-between rounded-xl border border-edge bg-surface p-4"
+                >
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge tone={cand.market_region === 'US' ? 'violet' : 'amber'}>
+                          {cand.market_region}
+                        </Badge>
+                        <Badge tone="neutral">{cand.archetype_label}</Badge>
+                        {cand.source === 'gemini_scout' ? (
+                          <Badge tone="emerald">Gemini Mới</Badge>
+                        ) : null}
+                      </div>
+                      <Badge tone="emerald">Điểm {cand.overall_score}/100</Badge>
+                    </div>
+                    <div className="text-sm font-medium text-ink">{cand.title}</div>
+                    <p className="text-xs text-ink-dim">
+                      <span className="font-medium text-ink">Hook: </span>
+                      {cand.hook_question}
+                    </p>
+                    <p className="text-xs text-accent">Lý do tiềm năng: {cand.why_it_works}</p>
+                    <p className="text-[11px] text-ink-mute">Mở rộng tập sau: {cand.sequel_hook}</p>
+                  </div>
+
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-edge/70 pt-2.5">
+                    <div className="flex flex-wrap gap-1.5 font-mono text-[10px] text-ink-mute">
+                      <span>Hook {cand.hook_power}</span>
+                      <span>· Veo3D {cand.visual_wow_for_veo}</span>
+                      <span>· Series {cand.series_expansion_score}</span>
+                      <span>· Safe {cand.brand_safety_score}</span>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      disabled={generatingTopicId === cand.topic_id}
+                      onClick={() => void handleBuildFromTopic(cand)}
+                    >
+                      <IconSparkles size={13} />
+                      <span>
+                        {generatingTopicId === cand.topic_id
+                          ? 'Đang dựng...'
+                          : 'Chọn → Lên kịch bản Flow'}
+                      </span>
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : null}
         </Card>
 
+        {/* Collapsible 6-step Guide */}
         <Card className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -347,6 +728,7 @@ export function FlowStudioPage() {
           ) : null}
         </Card>
 
+        {/* Saved Series List + Active Prompt Workbench */}
         {loading ? (
           <div className="grid gap-5 lg:grid-cols-12">
             <div className="lg:col-span-4">
@@ -358,8 +740,8 @@ export function FlowStudioPage() {
           </div>
         ) : visiblePacks.length === 0 || !activePack ? (
           <EmptyState
-            lead="Chưa có Series Flow nào trong bộ lọc này"
-            detail="Bấm 'Tạo Series Tuần' ở trên để sinh ngay bộ prompt Nhân vật, Bối cảnh và từng Cảnh nối tiếp."
+            lead="Chưa có kịch bản Flow nào trong bộ lọc này"
+            detail="Bấm 'Chuẩn bị gói 50 cr hôm nay' hoặc chọn 1 chủ đề từ Bộ não Săn Chủ đề ở trên."
             frameLabel="FLOW STUDIO"
           />
         ) : (
@@ -367,7 +749,7 @@ export function FlowStudioPage() {
             <div className="space-y-3 lg:col-span-4">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium tracking-wider text-ink-mute uppercase">
-                  Series đã lưu ({visiblePacks.length})
+                  Kịch bản đã tạo ({visiblePacks.length})
                 </span>
                 <div className="flex items-center gap-1">
                   {(['ALL', 'US', 'JP'] as const).map((region) => (
@@ -387,6 +769,7 @@ export function FlowStudioPage() {
                 {visiblePacks.map((pack) => {
                   const isSelected = pack.id === activePack.id
                   const doneCount = pack.scenes.filter((s) => s.completed).length
+                  const slotMeta = slotBadgeMeta(pack.schedule_slot)
                   return (
                     <div
                       key={pack.id}
@@ -411,13 +794,11 @@ export function FlowStudioPage() {
                             {pack.market_region}
                           </Badge>
                           <Badge tone="neutral">{pack.aspect_ratio}</Badge>
-                          <Badge tone="neutral">
-                            EP{String(pack.episode_number).padStart(2, '0')}
-                          </Badge>
+                          {slotMeta ? <Badge tone={slotMeta.tone}>{slotMeta.label}</Badge> : null}
                         </div>
                         <button
                           type="button"
-                          title="Xóa series này"
+                          title="Xóa kịch bản này"
                           onClick={(e) => {
                             e.stopPropagation()
                             void handleDeletePack(pack)
@@ -434,7 +815,7 @@ export function FlowStudioPage() {
                         <span>
                           {doneCount}/{pack.scenes.length} cảnh · {pack.credit_estimate} cr
                         </span>
-                        <span>{pack.week_label}</span>
+                        <span>{pack.target_date || pack.week_label}</span>
                       </div>
                     </div>
                   )
@@ -452,10 +833,16 @@ export function FlowStudioPage() {
                       </Badge>
                       <Badge tone="neutral">{activePack.aspect_ratio}</Badge>
                       <Badge tone="emerald">{activePack.credit_estimate} credits</Badge>
+                      <Badge tone="neutral">Điểm {activePack.topic_score}/100</Badge>
                       <Badge tone="amber">containsSyntheticMedia = True</Badge>
                     </div>
                     <h2 className="text-lg font-medium text-ink">{activePack.title}</h2>
                     <p className="text-xs leading-relaxed text-ink-dim">{activePack.logline}</p>
+                    {activePack.sequel_hook ? (
+                      <p className="text-xs text-accent">
+                        Tiềm năng tập tiếp theo: {activePack.sequel_hook}
+                      </p>
+                    ) : null}
                   </div>
                 </div>
                 <ProgressBar
@@ -466,16 +853,14 @@ export function FlowStudioPage() {
               </Card>
 
               <Card className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="text-sm font-medium text-ink">
-                      1. Series Bible — Khóa Nhân vật & Bối cảnh (Dán tạo ảnh gốc 0 cr trước)
-                    </h3>
-                    <p className="text-xs text-ink-mute">
-                      Tạo xong ảnh Nhân vật và Bối cảnh trên Flow rồi ghim lại làm ảnh tham chiếu
-                      cho mọi cảnh bên dưới.
-                    </p>
-                  </div>
+                <div>
+                  <h3 className="text-sm font-medium text-ink">
+                    1. Series Bible — Khóa Nhân vật & Bối cảnh (Dán tạo ảnh gốc 0 cr trước)
+                  </h3>
+                  <p className="text-xs text-ink-mute">
+                    Tạo xong ảnh Nhân vật và Bối cảnh trên Flow rồi ghim lại làm ảnh tham chiếu
+                    cho mọi cảnh bên dưới.
+                  </p>
                 </div>
 
                 <div className="rounded-xl border border-edge bg-surface p-4">
