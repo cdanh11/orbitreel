@@ -154,7 +154,7 @@ def test_archive_success_updates_db_and_deletes_only_mp4(session, tmp_path, monk
                 stdout=json.dumps({"id": "drive_file_123"}),
                 stderr="",
             )
-        if cmd[1:3] == ["readonly", "meta"]:
+        if cmd[1:3] == ["readonly", "info"]:
             assert cmd[3] == "drive_file_123"
             return SimpleNamespace(
                 returncode=0,
