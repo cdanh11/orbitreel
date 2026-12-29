@@ -1,14 +1,14 @@
-"""DB-backed production state machine, atomic lease claiming, crash recovery, and step checkpointing."""
+"""DB-backed production state machine, lease claiming, crash recovery, and checkpointing."""
 
 from __future__ import annotations
 
 import logging
 import os
 import socket
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
-from typing import Callable
 
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session, sessionmaker
