@@ -5,9 +5,10 @@ from __future__ import annotations
 import shutil
 import subprocess
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from app.core.config import get_settings
 from app.providers.base import ProviderError
@@ -113,7 +114,7 @@ class LocalSimulationProvider(VideoGenProvider):
         ffmpeg = get_settings().resolve_ffmpeg()
         if not ffmpeg.is_file():
             raise ProviderError(
-                "LocalSimulationProvider requires either spec['source_path'], a renderer, or ffmpeg."
+                "LocalSimulationProvider requires spec['source_path'], a renderer, or ffmpeg."
             )
 
         duration = max(1.0, float(spec.get("duration_s", 2.0)))
@@ -167,7 +168,8 @@ class OfficialVeoOrImportProvider(VideoGenProvider):
             )
 
         raise ProviderError(
-            "OfficialVeoOrImportProvider requires spec['import_path'] (gflow-cli automation is disabled)."
+            "OfficialVeoOrImportProvider requires spec['import_path'] "
+            "(gflow-cli automation is disabled)."
         )
 
     def poll(self, ticket: VideoGenTicket) -> VideoGenTicket:
@@ -175,7 +177,9 @@ class OfficialVeoOrImportProvider(VideoGenProvider):
 
     def fetch(self, ticket: VideoGenTicket, dest: Path) -> VideoGenResult:
         if ticket.status != "succeeded" or not ticket.asset_path:
-            raise ProviderError(f"Ticket {ticket.ticket_id} is not ready for fetch (status={ticket.status}).")
+            raise ProviderError(
+                f"Ticket {ticket.ticket_id} is not ready for fetch (status={ticket.status})."
+            )
         src = Path(ticket.asset_path)
         if not src.is_file():
             raise ProviderError(f"Imported asset missing: {src}")
