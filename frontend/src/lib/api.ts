@@ -1673,6 +1673,7 @@ export interface Ypp2027DecisionGate6w {
   shorts_retention_target: number
   long_retention_target: number
   subs_per_1k_views_target: number
+  current_avg_view_percentage?: number
   current_shorts_retention?: number
   current_long_retention?: number
   current_subs_per_1k_views?: number
@@ -1686,10 +1687,10 @@ export interface Ypp2027Progress {
   current_subs?: number
   current_watch_hours?: number
   current_shorts_views_90d?: number
-  fan_funding_pct?: number
+  fan_funding_subs_pct?: number
   full_subs_pct?: number
   watch_hours_pct?: number
-  shorts_views_pct?: number
+  shorts_views_90d_pct?: number
   decision_gate_6w?: Ypp2027DecisionGate6w
 }
 
@@ -1867,7 +1868,10 @@ export interface YouTubeReconcileResult {
 export const reconcileYouTube = () =>
   api<YouTubeReconcileResult>('/youtube/reconcile', { method: 'POST' })
 
-export const getSystemAlerts = () => api<SystemAlertItem[]>('/alerts')
+export const getSystemAlerts = async (): Promise<SystemAlertItem[]> => {
+  const res = await api<{ items?: SystemAlertItem[]; total?: number } | SystemAlertItem[]>('/alerts')
+  return Array.isArray(res) ? res : (res.items ?? [])
+}
 
 export const resolveSystemAlert = (id: number) =>
   api<SystemAlertItem>(`/alerts/${id}/resolve`, { method: 'POST' })
@@ -1877,8 +1881,12 @@ export const getDiskUsage = () => api<DiskUsageReport>('/outputs/disk-usage')
 export const cleanupIntermediateDisk = () =>
   api<DiskCleanupResult>('/outputs/cleanup-disk', { method: 'POST' })
 
-export const getResearchIdeas = (channelId?: number) =>
-  api<CreativeIdeaItem[]>(`/research/ideas${channelId ? `?channel_id=${channelId}` : ''}`)
+export const getResearchIdeas = async (channelId?: number): Promise<CreativeIdeaItem[]> => {
+  const res = await api<{ items?: CreativeIdeaItem[]; total?: number } | CreativeIdeaItem[]>(
+    `/research/ideas${channelId ? `?channel_id=${channelId}` : ''}`,
+  )
+  return Array.isArray(res) ? res : (res.items ?? [])
+}
 
 export const createResearchIdea = (input: CreativeIdeaCreateInput) =>
   api<CreativeIdeaItem>('/research/ideas', {
@@ -1887,8 +1895,25 @@ export const createResearchIdea = (input: CreativeIdeaCreateInput) =>
     body: JSON.stringify(input),
   })
 
-export const promoteResearchIdea = (ideaId: number) =>
-  api<ProductionProject>(`/research/ideas/${ideaId}/promote`, { method: 'POST' })
+export interface PromoteResearchIdeaResponse {
+  idea?: CreativeIdeaItem
+  project?: ProductionProject
+  project_id?: number
+}
+
+export const promoteResearchIdea = async (ideaId: number): Promise<ProductionProject> => {
+  const res = await api<PromoteResearchIdeaResponse | ProductionProject>(
+    `/research/ideas/${ideaId}/promote`,
+    { method: 'POST' },
+  )
+  if ('project' in res && res.project) {
+    return res.project
+  }
+  if ('project_id' in res && typeof res.project_id === 'number' && !('id' in res)) {
+    return { ...(res as unknown as ProductionProject), id: res.project_id }
+  }
+  return res as ProductionProject
+}
 
 export interface Autopilot12hStatus {
   enabled: boolean
