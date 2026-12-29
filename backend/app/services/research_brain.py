@@ -35,21 +35,28 @@ FIVE_BEAT_CONTRACT: tuple[str, ...] = (
 
 CHANNEL_CADENCE_LOCK: dict[str, dict[str, Any]] = {
     "JP": {
-        "role": "primary",
+        "role": "primary_jp",
+        "direction": "precision_math_calm",
         "language": "ja",
         "shorts_per_week": 3,
         "longform_per_week": 1,
         "longform_duration_min_s": 300,
         "longform_duration_max_s": 480,
         "escalating_longform": True,
+        "focus_pillars": ["probability_visual", "algorithm_race", "what_if_physics"],
     },
     "US": {
-        "role": "secondary",
+        "role": "primary_us",
+        "direction": "what_if_challenge_fast",
         "language": "en",
-        "shorts_per_week": 1,
-        "longform_per_week": 0,
+        "shorts_per_week": 3,
+        "longform_per_week": 1,
+        "longform_duration_min_s": 300,
+        "longform_duration_max_s": 480,
+        "escalating_longform": True,
         "hook_start_s": 0.0,
         "native_hook_required": True,
+        "focus_pillars": ["what_if_physics", "algorithm_race", "probability_visual"],
     },
 }
 
@@ -432,7 +439,7 @@ def create_grounded_idea(
 
 
 def seed_initial_experiment_ideas(session: Session) -> dict[str, Any]:
-    """Idempotently seed 6 grounded CreativeIdea rows (4 JP primary + 2 US secondary)."""
+    """Idempotently seed 8 grounded CreativeIdea rows (4 JP + 4 US)."""
     jp_channel = session.scalar(
         select(Channel)
         .where(Channel.active.is_(True), Channel.market_region == "JP")
@@ -683,6 +690,94 @@ def seed_initial_experiment_ideas(session: Session) -> dict[str, Any]:
                 {
                     "title": "Elastic Collision — HyperPhysics (Georgia State University)",
                     "url": "http://hyperphysics.phy-astr.gsu.edu/hbase/elacol.html",
+                },
+            ],
+        },
+        {
+            "channel": us_channel,
+            "market_region": "US",
+            "pillar": "probability_visual",
+            "title": "Monty Hall 10,000 Trials: Why Switching Wins 66.7%",
+            "hook_question": "Why does switching doors double your win odds in 10,000 runs?",
+            "hypothesis": (
+                "Switching doors transfers the 2/3 initial miss probability into "
+                "a guaranteed win once the host reveals a goat."
+            ),
+            "simulation_spec_json": {
+                "mode": "monty_hall_sim",
+                "arena_shape": "three_doors_counters",
+                "palette": "emerald_amber",
+                "scale": "10000_trials",
+                "beats": {
+                    "question": "Should you switch doors after one losing door opens?",
+                    "guess_prompt": "Comment 50/50 or 66.7% before trial 1,000!",
+                    "simulation_spec": (
+                        "10,000-trial Monte Carlo door simulation comparing Stay vs Switch"
+                    ),
+                    "result_summary": (
+                        "Switch wins 66.7% while Stay remains pinned at 33.3%."
+                    ),
+                    "explanation": (
+                        "Your first pick only has a 1/3 chance; the host's reveal "
+                        "concentrates the remaining 2/3 into the single unopened door."
+                    ),
+                    "hook_start_s": 0.0,
+                },
+            },
+            "sources_json": [
+                {
+                    "title": "Monty Hall problem — Wikipedia",
+                    "url": "https://en.wikipedia.org/wiki/Monty_Hall_problem",
+                },
+                {
+                    "title": "Monty Hall Problem — Brilliant Math & Science Wiki",
+                    "url": "https://brilliant.org/wiki/monty-hall-problem/",
+                },
+            ],
+        },
+        {
+            "channel": us_channel,
+            "market_region": "US",
+            "pillar": "what_if_physics",
+            "title": "5-Stage Gravity Gauntlet: 0.1g to 10g Escape Challenge (Long-Form)",
+            "hook_question": "Can any bouncing sphere escape as gravity jumps 100x?",
+            "hypothesis": (
+                "Escalating gravity from 0.1g to 10g forces a sharp phase transition "
+                "from orbital drift to hyper-speed wall collapse."
+            ),
+            "simulation_spec_json": {
+                "mode": "gravity_gauntlet_longform",
+                "arena_shape": "nested_polygon_stages",
+                "palette": "solar_crimson",
+                "scale": "5_stages_6min",
+                "format": "longform",
+                "beats": {
+                    "question": "Which gravity level traps 100% of bouncing spheres at 0.0s?",
+                    "guess_prompt": (
+                        "Pick Stage 3 (1g), Stage 4 (3g), or Stage 5 (10g) before launch."
+                    ),
+                    "simulation_spec": (
+                        "6-minute 5-stage escalating gravity experiment (0.1g -> 0.5g -> "
+                        "1g -> 3g -> 10g) with live kinetic energy readout"
+                    ),
+                    "result_summary": (
+                        "Only 12% escape 3g and 0% clear 10g before structural lockup."
+                    ),
+                    "explanation": (
+                        "Terminal impact velocity scales with sqrt(g*h), turning elastic "
+                        "rebound into rapid energy dissipation under 10g."
+                    ),
+                    "hook_start_s": 0.0,
+                },
+            },
+            "sources_json": [
+                {
+                    "title": "Equations for a falling body — Wikipedia",
+                    "url": "https://en.wikipedia.org/wiki/Equations_for_a_falling_body",
+                },
+                {
+                    "title": "Gravitational Acceleration — NASA Glenn Research Center",
+                    "url": "https://www.grc.nasa.gov/www/k-12/airplane/ffall.html",
                 },
             ],
         },
