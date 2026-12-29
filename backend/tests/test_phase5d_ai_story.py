@@ -103,6 +103,7 @@ def test_evaluate_visual_asset_rejects_blank_and_passes_mocked_gemini(tmp_path, 
 
 def test_google_flow_credit_cap_dry_run_and_offline_cdp(tmp_path, monkeypatch):
     ledger = tmp_path / "flow_credits.json"
+    monkeypatch.setattr(get_settings(), "flow_enabled", True)
     monkeypatch.setattr("app.providers.google_flow._locate_gflow_binary", lambda: "gflow")
     monkeypatch.setattr("app.providers.google_flow._probe_cdp", lambda _port: False)
     monkeypatch.setattr(
