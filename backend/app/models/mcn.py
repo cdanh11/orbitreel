@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import JSON, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, Float, ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, IdMixin, TimestampMixin
@@ -27,6 +27,15 @@ class ChannelMetricSnapshot(IdMixin, TimestampMixin, Base):
 
 class PublishRecord(IdMixin, TimestampMixin, Base):
     __tablename__ = "publish_records"
+    __table_args__ = (
+        Index(
+            "uq_publish_channel_sha256",
+            "channel_id",
+            "content_sha256",
+            unique=True,
+            sqlite_where=text("content_sha256 IS NOT NULL AND status NOT IN ('failed', 'simulated')"),
+        ),
+    )
 
     project_id: Mapped[int | None] = mapped_column(
         ForeignKey("projects.id", ondelete="SET NULL"), nullable=True
@@ -46,6 +55,11 @@ class PublishRecord(IdMixin, TimestampMixin, Base):
     published_at: Mapped[datetime | None] = mapped_column(nullable=True)
     status: Mapped[str] = mapped_column(String(30), default="queued", nullable=False)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    content_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    upload_session_uri: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    contains_synthetic_media: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="0", nullable=False
+    )
 
 
 class ChannelComment(IdMixin, TimestampMixin, Base):
@@ -83,3 +97,71 @@ class EditorialAudit(IdMixin, TimestampMixin, Base):
     )
     decision: Mapped[str] = mapped_column(String(30), nullable=False)
     reasoning: Mapped[str] = mapped_column(Text, default="", nullable=False)
+
+
+class CreativeIdea(IdMixin, TimestampMixin, Base):
+    __tablename__ = "creative_ideas"
+
+    channel_id: Mapped[int] = mapped_column(
+        ForeignKey("channels.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    pillar: Mapped[str] = mapped_column(
+        String(60), default="general", server_default="general", nullable=False
+    )
+    title: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    hook_question: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    hypothesis: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    simulation_spec_json: Mapped[dict] = mapped_column(
+        JSON, default=dict, server_default="{}", nullable=False
+    )
+    sources_json: Mapped[list] = mapped_column(
+        JSON, default=list, server_default="[]", nullable=False
+    )
+    brand_safety_score: Mapped[int] = mapped_column(
+        Integer, default=100, server_default="100", nullable=False
+    )
+    status: Mapped[str] = mapped_column(
+        String(30), default="proposed", server_default="proposed", nullable=False
+    )
+
+
+class CreativeFingerprint(IdMixin, TimestampMixin, Base):
+    __tablename__ = "creative_fingerprints"
+
+    channel_id: Mapped[int] = mapped_column(
+        ForeignKey("channels.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    project_id: Mapped[int | None] = mapped_column(
+        ForeignKey("projects.id", ondelete="SET NULL"), nullable=True
+    )
+    output_id: Mapped[int | None] = mapped_column(
+        ForeignKey("outputs.id", ondelete="SET NULL"), nullable=True
+    )
+    pillar: Mapped[str] = mapped_column(
+        String(60), default="general", server_default="general", nullable=False
+    )
+    mode: Mapped[str] = mapped_column(String(60), default="", nullable=False)
+    arena_shape: Mapped[str] = mapped_column(String(60), default="", nullable=False)
+    palette: Mapped[str] = mapped_column(String(60), default="", nullable=False)
+    scale: Mapped[str] = mapped_column(String(60), default="", nullable=False)
+    seed: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    title: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    hook: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    content_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+
+
+class SystemAlert(IdMixin, TimestampMixin, Base):
+    __tablename__ = "system_alerts"
+
+    severity: Mapped[str] = mapped_column(
+        String(20), default="warning", server_default="warning", nullable=False
+    )
+    category: Mapped[str] = mapped_column(
+        String(60), default="system", server_default="system", nullable=False
+    )
+    title: Mapped[str] = mapped_column(String(300), nullable=False)
+    detail: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    resolved: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="0", nullable=False
+    )
+    resolved_at: Mapped[datetime | None] = mapped_column(nullable=True)
