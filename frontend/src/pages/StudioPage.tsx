@@ -22,6 +22,8 @@ import { StatusDot } from '../components/StatusDot'
 import { useStealth } from '../components/StealthContext'
 import { useToast } from '../components/ToastProvider'
 import { SocialPackageCard } from '../components/studio/SocialPackageCard'
+import { ReviewQueuePanel } from '../components/studio/ReviewQueuePanel'
+import { ExperimentBuilderPanel } from '../components/studio/ExperimentBuilderPanel'
 import {
   Badge,
   Button,
@@ -767,9 +769,9 @@ export function StudioPage() {
 
   return (
     <PageShell
-      title="ASMR & AI Story Studio"
-      badge={<Badge tone="emerald">v5.1 · Chiến lược 2+1</Badge>}
-      subtitle="Sản xuất 2× 2D Physics ASMR 60 FPS (18 chế độ) + 1× AI Visual Story / Khoa học / Hỏi-Đáp / Roblox (Google Flow + Vision Critic)"
+      title="Xưởng sản xuất & Hàng chờ duyệt"
+      badge={<Badge tone="emerald">Cockpit Studio · 10–15p/ngày</Badge>}
+      subtitle="Hàng chờ duyệt Admin (Approve/Reject), Research Brain 3-Pillar & Xưởng 2D Physics ASMR / Explainer 3D"
       actions={
         <div className="flex items-center gap-2">
           <Button
@@ -800,6 +802,35 @@ export function StudioPage() {
         </div>
       }
     >
+      {/* 10-15 min/day Admin Review Queue */}
+      <ReviewQueuePanel
+        projects={projects}
+        onSelectProject={(p) => setSelected(p)}
+        onUpdated={(updated) => {
+          setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)))
+          setSelected((prev) => (prev?.id === updated.id ? updated : prev))
+        }}
+        onNotify={(msg, tone) => {
+          if (tone === 'error') toast.error(msg)
+          else if (tone === 'info') toast.info(msg)
+          else toast.success(msg)
+        }}
+      />
+
+      {/* 3-Pillar Simulation Experiment Builder */}
+      <ExperimentBuilderPanel
+        channels={channels}
+        onPromoted={(proj) => {
+          setProjects((prev) => [proj, ...prev])
+          setSelected(proj)
+        }}
+        onNotify={(msg, tone) => {
+          if (tone === 'error') toast.error(msg)
+          else if (tone === 'info') toast.info(msg)
+          else toast.success(msg)
+        }}
+      />
+
       {/* Focused Creation Bar */}
       {drawerOpen ? (
         <section className="mb-6 rounded-xl border border-edge bg-panel overflow-hidden">
