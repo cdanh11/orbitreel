@@ -1,4 +1,4 @@
-"""4-layer Research & Brand-Safety Brain for OrbitReel ('Simulation Experiments with a Question')."""
+"""4-layer Research & Brand-Safety Brain ('Simulation Experiments with a Question')."""
 
 from __future__ import annotations
 
@@ -147,6 +147,7 @@ def _similarity_score(a: str, b: str) -> float:
 # Layer 1: Grounded Ideas
 # ---------------------------------------------------------------------------
 
+
 def validate_sources(sources: list[Any], min_sources: int = 2) -> tuple[bool, list[str]]:
     """Enforce >= 2 valid source citations for every scientific/factual claim."""
     errors: list[str] = []
@@ -174,6 +175,7 @@ def validate_sources(sources: list[Any], min_sources: int = 2) -> tuple[bool, li
 # Layer 2: Pillar & Channel Lock
 # ---------------------------------------------------------------------------
 
+
 def get_channel_lock_profile(market_region: str) -> dict[str, Any]:
     """Return OrbitReel's locked cadence & format contract for JP/US markets."""
     region = (market_region or "JP").strip().upper()
@@ -193,14 +195,18 @@ def validate_five_beat_contract(
     *,
     market_region: str = "JP",
 ) -> tuple[bool, list[str]]:
-    """Validate the 5-beat contract (question, guess_prompt, simulation_spec, result_summary, explanation)."""
+    """Validate 5-beat contract (question, guess_prompt, sim_spec, result_summary, explanation)."""
     errors: list[str] = []
     if not isinstance(beats, dict):
         return False, ["5-beat contract must be an object"]
 
     for key in FIVE_BEAT_CONTRACT:
         val = beats.get(key)
-        if val is None or (isinstance(val, str) and not val.strip()) or (isinstance(val, dict) and not val):
+        if (
+            val is None
+            or (isinstance(val, str) and not val.strip())
+            or (isinstance(val, dict) and not val)
+        ):
             errors.append(f"Missing required 5-beat field: {key}")
 
     region = (market_region or "").strip().upper()
@@ -219,6 +225,7 @@ def validate_five_beat_contract(
 # Layer 3: Anti-Repetition
 # ---------------------------------------------------------------------------
 
+
 def check_similarity_against_recent(
     session: Session,
     channel_id: int,
@@ -227,7 +234,7 @@ def check_similarity_against_recent(
     mode: str,
     limit: int = 30,
 ) -> dict[str, Any]:
-    """Query CreativeFingerprint to block near-duplicate titles/hooks/configs against the last 30 videos."""
+    """Query CreativeFingerprint to block near-duplicate titles/hooks in the last 30 videos."""
     recent = session.scalars(
         select(CreativeFingerprint)
         .where(CreativeFingerprint.channel_id == channel_id)
@@ -278,6 +285,7 @@ def check_similarity_against_recent(
 # Layer 4: Brand-Safety & Policy Gatekeeper
 # ---------------------------------------------------------------------------
 
+
 def _spec_tokens(simulation_spec: dict[str, Any] | None) -> set[str]:
     if not isinstance(simulation_spec, dict) or not simulation_spec:
         return set()
@@ -301,7 +309,7 @@ def evaluate_brand_safety(
     contains_synthetic_media: bool = False,
     simulation_spec: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Block political/violent/shock/copyright-IP/misleading-title content and verify title matches spec."""
+    """Block political/violent/shock/IP/misleading content and verify title matches spec."""
     combined = f"{title or ''}\n{script_text or ''}".lower()
     blocked_reasons: list[str] = []
     policy_flags: list[str] = []
@@ -365,9 +373,7 @@ def create_grounded_idea(
 ) -> CreativeIdea:
     """Validate all 4 Research Brain layers and persist a CreativeIdea."""
     if pillar not in ALLOWED_PILLARS:
-        raise ValueError(
-            f"Invalid pillar '{pillar}'. Must be one of: {', '.join(ALLOWED_PILLARS)}"
-        )
+        raise ValueError(f"Invalid pillar '{pillar}'. Must be one of: {', '.join(ALLOWED_PILLARS)}")
 
     sources = sources_json or []
     src_ok, src_errors = validate_sources(sources, min_sources=2)
