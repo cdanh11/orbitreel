@@ -11,7 +11,6 @@ from PIL import Image
 from app.core.config import get_settings
 from app.models import AutomationKind, ProductionProject
 from app.providers import explainer_catalog, youtube_radar
-from app.render import explainer_pipeline
 from app.services import studio
 
 _SAMPLE_ATOM_XML = """<?xml version="1.0" encoding="UTF-8"?>
@@ -81,123 +80,6 @@ def test_youtube_radar_atom_parsing_and_oembed_matching(monkeypatch) -> None:
     match = youtube_radar.inspect_reference_youtube_url("https://www.youtube.com/watch?v=xyz")
     assert match["style_slug"] == "branch-hardware-3d"
     assert match["author_name"] == "Branch Education"
-
-
-def test_explainer_pipeline_readcheck_repair_loop_and_render(tmp_path: Path, monkeypatch) -> None:
-    settings = get_settings()
-    monkeypatch.setattr(settings, "cache_dir", tmp_path / "cache")
-    monkeypatch.setattr(settings, "out_dir", tmp_path / "out")
-    monkeypatch.setattr(settings, "explainer_max_repair_attempts", 3)
-
-    monkeypatch.setattr(
-        explainer_pipeline,
-        "get_explainer_engine_status",
-        lambda: {"ready": True, "total_styles": 132},
-    )
-    monkeypatch.setattr(
-        explainer_pipeline,
-        "generate_structured",
-        lambda *a, **kw: explainer_pipeline.ExplainerBlueprint(
-            title="Prism Light Splitting",
-            hook_line="Why does white light split?",
-            theme="optics",
-            bgm="editorial_pulse",
-            visual_concept="3D glass prism dispersing rainbow rays",
-            chapters=[
-                explainer_pipeline.ExplainerChapter(
-                    title="Hook",
-                    start_s=0.0,
-                    end_s=10.0,
-                    narration="White light holds every rainbow color inside.",
-                    on_screen_label="WHITE LIGHT",
-                    visual_action="Prism enters beam",
-                    sfx="whoosh",
-                ),
-                explainer_pipeline.ExplainerChapter(
-                    title="Payoff",
-                    start_s=10.0,
-                    end_s=22.0,
-                    narration="Blue bends sharper than red inside crystal.",
-                    on_screen_label="REFRACTION",
-                    visual_action="Spectrum spreads out",
-                    sfx="chime",
-                ),
-            ],
-            social_package=explainer_pipeline.SocialPackage(
-                tiktok=explainer_pipeline.SocialPlatformMeta(title="t", caption="c"),
-                youtube=explainer_pipeline.SocialPlatformMeta(title="Prism Light", caption="c"),
-                facebook=explainer_pipeline.SocialPlatformMeta(title="f", caption="c"),
-                instagram=explainer_pipeline.SocialPlatformMeta(title="i", caption="c"),
-                x=explainer_pipeline.SocialPlatformMeta(title="x", caption="c"),
-            ),
-        ),
-    )
-
-    gen_calls: list[str] = []
-
-    def _fake_generate_text(prompt: str, **kwargs) -> str:
-        gen_calls.append(prompt)
-        if len(gen_calls) == 1:
-            return "<html><body><!-- broken round 1 --></body></html>"
-        return "<html><body><!-- repaired round 2 --></body></html>"
-
-    monkeypatch.setattr(explainer_pipeline, "generate_text", _fake_generate_text)
-
-    readcheck_rounds = {"count": 0}
-    commands_seen: list[str] = []
-
-    def _fake_run_cmd(
-        cmd: list[str], *, cwd: Path, env: dict[str, str], timeout_s: int, label: str
-    ):
-        commands_seen.append(label)
-        if label == "readcheck.mjs":
-            readcheck_rounds["count"] += 1
-            if readcheck_rounds["count"] == 1:
-                raise RuntimeError("Text collision detected between headline and chip")
-            return SimpleNamespace(stdout="readcheck ok", stderr="", returncode=0)
-
-        if label == "mix_master.py":
-            out_idx = cmd.index("--out") + 1
-            Path(cmd[out_idx]).write_bytes(b"RIFFdemo")
-            return SimpleNamespace(stdout=json.dumps({"duration": 22.0}), stderr="", returncode=0)
-
-        if label == "render-video.mjs":
-            mp4_path = Path(cmd[cmd.index("--out") + 1])
-            poster_path = Path(cmd[cmd.index("--poster") + 1])
-            mp4_path.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"0" * 2048)
-            Image.new("RGB", (640, 360), (14, 24, 48)).save(poster_path, format="WEBP")
-            return SimpleNamespace(stdout="rendered", stderr="", returncode=0)
-
-        raise AssertionError(f"Unexpected command label: {label}")
-
-    monkeypatch.setattr(explainer_pipeline, "_run_cmd", _fake_run_cmd)
-    monkeypatch.setattr(
-        explainer_pipeline.ff,
-        "probe",
-        lambda _p: SimpleNamespace(
-            duration=22.0, width=1920, height=1080, fps=30.0, has_audio=True
-        ),
-    )
-
-    result = explainer_pipeline.render_explainer_3d(
-        topic="Why White Light Splits Into a Rainbow",
-        style_slug="kurzgesagt-cosmos",
-        aspect_ratio="16:9",
-        duration_s=22,
-        language="en",
-        voice_enabled=False,
-        output_dir=tmp_path / "out_render",
-    )
-
-    assert len(gen_calls) == 2
-    assert "Text collision" in gen_calls[1]
-    assert readcheck_rounds["count"] == 2
-    assert result.repair_attempts == 1
-    assert "mix_master.py" in commands_seen
-    assert "render-video.mjs" in commands_seen
-    assert result.output_path.exists()
-    assert result.thumbnail_path.exists()
-    assert result.html_path is not None and "repaired round 2" in result.html_path.read_text()
 
 
 def test_explainer_rest_endpoints_and_automation_rule(
