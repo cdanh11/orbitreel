@@ -2,11 +2,10 @@
 
 import logging
 from contextlib import contextmanager
-from datetime import datetime, timedelta
+from datetime import UTC, datetime
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
-from apscheduler.triggers.date import DateTrigger
 
 from app.core.config import get_settings
 from app.core.db import SessionLocal
@@ -60,7 +59,6 @@ def start_scheduler() -> None:
     _add_daily_maintenance_job()
     _add_youtube_comments_sync_job()
     _add_weekly_evolution_job()
-    _add_autopilot_12h_jobs()
 
 
 def _add_archival_job() -> None:
@@ -266,8 +264,8 @@ def _run_youtube_comments_sync_job() -> None:
 def compute_next_fire_time(cron: str) -> datetime | None:
     try:
         trigger = CronTrigger.from_crontab(cron, timezone="Asia/Ho_Chi_Minh")
-        next_run = trigger.get_next_fire_time(None, datetime.utcnow())
-        return next_run.replace(tzinfo=None) if next_run else None
+        next_run = trigger.get_next_fire_time(None, datetime.now(UTC))
+        return next_run.astimezone(UTC).replace(tzinfo=None) if next_run else None
     except Exception:
         return None
 
@@ -379,7 +377,7 @@ def _run_scheduled_job(schedule_id: int) -> None:
         log = ScheduleLog(
             schedule_id=schedule_id,
             status=ScheduleLogStatus.STARTED.value,
-            started_at=datetime.utcnow(),
+            started_at=datetime.now(UTC).replace(tzinfo=None),
         )
         session.add(log)
         session.commit()
@@ -403,19 +401,20 @@ def _run_scheduled_job(schedule_id: int) -> None:
         enqueue_job(job.id)
 
         # Update schedule last_run_at
-        schedule.last_run_at = datetime.utcnow()
+        now_utc = datetime.now(UTC)
+        schedule.last_run_at = now_utc.replace(tzinfo=None)
         # Calculate next run time from cron
         from apscheduler.triggers.cron import CronTrigger
 
         trigger = CronTrigger.from_crontab(schedule.cron, timezone="Asia/Ho_Chi_Minh")
-        next_run = trigger.get_next_fire_time(None, datetime.utcnow())
+        next_run = trigger.get_next_fire_time(None, now_utc)
         if next_run:
-            schedule.next_run_at = next_run.replace(tzinfo=None)
+            schedule.next_run_at = next_run.astimezone(UTC).replace(tzinfo=None)
         session.commit()
 
         # Mark log success
         log.status = ScheduleLogStatus.SUCCESS.value
-        log.finished_at = datetime.utcnow()
+        log.finished_at = datetime.now(UTC).replace(tzinfo=None)
         session.commit()
 
         logger.info("Schedule %s created job %s", schedule_id, job.id)
@@ -425,7 +424,7 @@ def _run_scheduled_job(schedule_id: int) -> None:
         if log:
             log.status = ScheduleLogStatus.FAILED.value
             log.error = str(e)
-            log.finished_at = datetime.utcnow()
+            log.finished_at = datetime.now(UTC).replace(tzinfo=None)
             session.commit()
     finally:
         session.close()
@@ -465,44 +464,6 @@ def _run_weekly_evolution_job() -> None:
         logger.exception("Weekly storybook evolution failed: %s", exc)
     finally:
         session.close()
-
-
-def _add_autopilot_12h_jobs() -> None:
-    if not _scheduler:
-        return
-    try:
-        trigger = CronTrigger(hour="8,20", minute=0, timezone="Asia/Ho_Chi_Minh")
-        _scheduler.add_job(
-            _run_autopilot_12h_job,
-            trigger=trigger,
-            id="system_autopilot_12h_asmr",
-            replace_existing=True,
-            max_instances=1,
-        )
-        _scheduler.add_job(
-            _run_autopilot_12h_startup_catchup,
-            trigger=DateTrigger(run_date=datetime.now() + timedelta(seconds=15)),
-            id="system_autopilot_12h_startup_catchup",
-            replace_existing=True,
-            max_instances=1,
-        )
-        logger.info("Added 12h ASMR autopilot job (08:00 & 20:00 Asia/Ho_Chi_Minh + startup catch-up)")
-    except Exception as exc:
-        logger.error("Failed to add 12h autopilot jobs: %s", exc)
-
-
-def _run_autopilot_12h_job() -> None:
-    from app.services.autopilot_12h import run_asmr_batch
-
-    res = run_asmr_batch(force=False)
-    logger.info("Autopilot 12h scheduled run finished: %s", res.get("status") or res.get("reason"))
-
-
-def _run_autopilot_12h_startup_catchup() -> None:
-    from app.services.autopilot_12h import maybe_run_startup_catchup
-
-    res = maybe_run_startup_catchup()
-    logger.info("Autopilot 12h startup catch-up finished: %s", res.get("status") or res.get("reason"))
 
 
 @contextmanager
