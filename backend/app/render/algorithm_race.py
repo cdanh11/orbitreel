@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import math
 import random
 import subprocess
@@ -127,6 +128,7 @@ def _bar_palette(n: int) -> list[tuple[int, int, int]]:
 
 
 def _trace_quicksort(arr: list[int]) -> AlgoTrace:
+    """Hoare-partition QuickSort (midpoint pivot, zero redundant re-reads)."""
     metrics = _TrackedMetrics()
     a = _TrackedArray(arr, metrics)
     states: list[list[int]] = [list(a.data)]
@@ -140,49 +142,39 @@ def _trace_quicksort(arr: list[int]) -> AlgoTrace:
         access_counts.append(metrics.accesses)
         cmp_counts.append(metrics.comparisons)
 
-    def swap(idx_a: int, idx_b: int) -> None:
-        if idx_a == idx_b:
-            return
-        va = a.get(idx_a)
-        vb = a.get(idx_b)
-        a.set(idx_a, vb)
-        a.set(idx_b, va)
-        record(idx_a, idx_b)
-
     stack: list[tuple[int, int]] = [(0, len(a.data) - 1)]
     while stack:
         lo, hi = stack.pop()
         if lo >= hi:
             continue
-        mid = (lo + hi) // 2
-        # Median-of-3 pivot selection
-        if not metrics.compare(a.get(lo), a.get(mid)):
-            swap(lo, mid)
-        if not metrics.compare(a.get(lo), a.get(hi)):
-            swap(lo, hi)
-        if metrics.compare(a.get(mid), a.get(hi)):
-            swap(mid, hi)
-
-        pivot = a.get(hi)
-        i = lo
-        for j in range(lo, hi):
-            val_j = a.get(j)
-            if metrics.compare(val_j, pivot):
-                if i != j:
-                    swap(i, j)
-                else:
-                    record(j, hi)
+        pivot = a.get((lo + hi) // 2)
+        i = lo - 1
+        j = hi + 1
+        while True:
+            while True:
                 i += 1
-            else:
-                record(j, hi)
-        swap(i, hi)
-        stack.append((lo, i - 1))
-        stack.append((i + 1, hi))
+                vi = a.get(i)
+                metrics.comparisons += 1
+                if vi >= pivot:
+                    break
+            while True:
+                j -= 1
+                vj = a.get(j)
+                metrics.comparisons += 1
+                if vj <= pivot:
+                    break
+            if i >= j:
+                break
+            a.set(i, vj)
+            a.set(j, vi)
+            record(i, j)
+        stack.append((lo, j))
+        stack.append((j + 1, hi))
 
     return AlgoTrace(
-        name="QUICKSORT",
-        display_name="QuickSort",
-        big_o="Avg O(n log n) / O(n²)",
+        name="QUICKSORT · HOARE",
+        display_name="Hoare QuickSort",
+        big_o="Avg O(n log n) · O(log n)",
         accent_rgb=(56, 189, 248),
         states=states,
         active_indices=active,
@@ -262,8 +254,8 @@ def _trace_mergesort(arr: list[int]) -> AlgoTrace:
             record(main_arr.data, idx, idx)
 
     return AlgoTrace(
-        name="MERGESORT",
-        display_name="MergeSort",
+        name="MERGESORT · PING-PONG",
+        display_name="Ping-Pong MergeSort",
         big_o="O(n log n) · O(n) aux",
         accent_rgb=(168, 85, 247),
         states=states,
@@ -325,8 +317,8 @@ def _trace_radixsort(arr: list[int]) -> AlgoTrace:
             record(main_arr.data, idx, idx)
 
     return AlgoTrace(
-        name="RADIXSORT",
-        display_name="RadixSort",
+        name="RADIXSORT · LSD B16",
+        display_name="Base-16 RadixSort",
         big_o="O(d(n+b)) · B16",
         accent_rgb=(52, 211, 153),
         states=states,
@@ -497,6 +489,94 @@ def _generate_synth_audio(
         wf.setsampwidth(2)
         wf.setframerate(SAMPLE_RATE)
         wf.writeframes(stereo.tobytes())
+
+
+_REFERENCE_CODES: dict[str, dict[str, Any]] = {
+    "QUICKSORT · HOARE": {
+        "variant": "Hoare Partition QuickSort (midpoint pivot)",
+        "time_complexity": {"best": "O(n log n)", "average": "O(n log n)", "worst": "O(n^2)"},
+        "space_complexity": "O(log n) stack",
+        "reference_code": (
+            "pivot = a[(lo + hi) // 2]\n"
+            "i, j = lo - 1, hi + 1\n"
+            "while True:\n"
+            "    i += 1\n"
+            "    while a[i] < pivot: i += 1\n"
+            "    j -= 1\n"
+            "    while a[j] > pivot: j -= 1\n"
+            "    if i >= j: break\n"
+            "    a[i], a[j] = a[j], a[i]"
+        ),
+    },
+    "MERGESORT · PING-PONG": {
+        "variant": "Bottom-Up Ping-Pong Dual-Buffer MergeSort",
+        "time_complexity": {"best": "O(n log n)", "average": "O(n log n)", "worst": "O(n log n)"},
+        "space_complexity": "O(n) auxiliary buffer",
+        "reference_code": (
+            "width = 1\n"
+            "while width < n:\n"
+            "    for start in range(0, n, 2 * width):\n"
+            "        merge(src, dst, start, min(start+width, n), min(start+2*width, n))\n"
+            "    src, dst = dst, src\n"
+            "    width *= 2"
+        ),
+    },
+    "RADIXSORT · LSD B16": {
+        "variant": "LSD Counting-Sort RadixSort (Base-16, 4-bit shift)",
+        "time_complexity": {
+            "best": "O(d(n + b))",
+            "average": "O(d(n + b))",
+            "worst": "O(d(n + b))",
+        },
+        "space_complexity": "O(n + b), b=16",
+        "reference_code": (
+            "shift = 0\n"
+            "while (max_val >> shift) > 0:\n"
+            "    count = [0] * 16\n"
+            "    for x in src: count[(x >> shift) & 0xF] += 1\n"
+            "    # prefix sums + stable right-to-left scatter into dst\n"
+            "    src, dst = dst, src; shift += 4"
+        ),
+    },
+}
+
+
+def build_proof_manifest(
+    *,
+    seed: int,
+    n_elements: int,
+    ranked: list[AlgoTrace],
+    video_sha256: str = "",
+) -> dict[str, Any]:
+    """Build a reproducible machine-verifiable CS proof manifest."""
+    expected = list(range(1, n_elements + 1))
+    algos: list[dict[str, Any]] = []
+    for tr in ranked:
+        meta = _REFERENCE_CODES.get(tr.name, {})
+        algos.append(
+            {
+                "name": tr.name,
+                "display_name": tr.display_name,
+                "variant": meta.get("variant", tr.name),
+                "rank": tr.rank,
+                "accesses": tr.total_accesses,
+                "comparisons": tr.total_comparisons,
+                "finish_time_s": tr.finish_time_s,
+                "verified_sorted": tr.states[-1] == expected,
+                "time_complexity": meta.get("time_complexity", {}),
+                "space_complexity": meta.get("space_complexity", ""),
+                "reference_code": meta.get("reference_code", ""),
+            }
+        )
+    return {
+        "schema_version": "1.0",
+        "seed": seed,
+        "n_elements": n_elements,
+        "measurement_unit": "total_array_accesses_reads_plus_writes",
+        "verified_sorted": all(a["verified_sorted"] for a in algos),
+        "algorithms": algos,
+        "video_sha256": video_sha256,
+    }
 
 
 def render_sorting_race_short(
@@ -811,9 +891,18 @@ def render_sorting_race_short(
 
     sha256 = hashlib.sha256(out_file.read_bytes()).hexdigest()
     final_dur = _probe_duration_s(ffmpeg_bin, out_file)
+    proof = build_proof_manifest(
+        seed=seed,
+        n_elements=n_elements,
+        ranked=ranked,
+        video_sha256=sha256,
+    )
+    proof_path = out_file.with_suffix(".proof.json")
+    proof_path.write_text(json.dumps(proof, indent=2), encoding="utf-8")
 
     return {
         "output_path": str(out_file),
+        "proof_path": str(proof_path),
         "duration_s": round(final_dur, 2),
         "seed": seed,
         "n_elements": n_elements,
@@ -829,13 +918,13 @@ def render_sorting_race_short(
             "map_variant": "3way_bar_race",
             "layout_structure": "3_lane_stacked_bar_race",
             "topic_summary": (
-                f"CS-accurate 3-way race ({n_elements} ints, equal array-access speed): "
+                f"CS-accurate 3-way parity race ({n_elements} ints, equal array-access speed): "
                 f"{first.display_name} ({first.total_accesses:,} acc, "
                 f"{first.total_comparisons:,} cmp) beats "
                 f"{second.display_name} & {third.display_name}."
             ),
             "mechanics": [
-                "quicksort_median3_lomuto",
+                "quicksort_hoare_partition",
                 "mergesort_pingpong_aux",
                 "radixsort_lsd_base16",
                 "tracked_array_accesses",
