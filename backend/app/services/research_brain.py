@@ -9,7 +9,13 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import CreativeFingerprint, CreativeIdea
+from app.models import (
+    Channel,
+    CreativeFingerprint,
+    CreativeIdea,
+    ProductionProject,
+    PublishRecord,
+)
 
 CHANNEL_PROMISE = "Simulation Experiments with a Question"
 
@@ -423,3 +429,323 @@ def create_grounded_idea(
     session.commit()
     session.refresh(idea)
     return idea
+
+
+def seed_initial_experiment_ideas(session: Session) -> dict[str, Any]:
+    """Idempotently seed 6 grounded CreativeIdea rows (4 JP primary + 2 US secondary)."""
+    jp_channel = session.scalar(
+        select(Channel)
+        .where(Channel.active.is_(True), Channel.market_region == "JP")
+        .order_by(Channel.id.asc())
+        .limit(1)
+    )
+    us_channel = session.scalar(
+        select(Channel)
+        .where(Channel.active.is_(True), Channel.market_region == "US")
+        .order_by(Channel.id.asc())
+        .limit(1)
+    )
+    fallback_channel = session.scalar(
+        select(Channel).where(Channel.active.is_(True)).order_by(Channel.id.asc()).limit(1)
+    ) or session.scalar(select(Channel).order_by(Channel.id.asc()).limit(1))
+
+    if jp_channel is None:
+        jp_channel = fallback_channel
+    if us_channel is None:
+        us_channel = fallback_channel
+    if jp_channel is None or us_channel is None:
+        return {"seeded": 0, "skipped": 0, "total": 0, "ideas": []}
+
+    seeds: list[dict[str, Any]] = [
+        # 4 JP Primary
+        {
+            "channel": jp_channel,
+            "market_region": "JP",
+            "pillar": "probability_visual",
+            "title": "Galton Board 1,024 Balls: Normal Distribution Convergence",
+            "hook_question": "1,024個の玉を落とすと、なぜ中心だけに集まるのか？",
+            "hypothesis": "Independent Bernoulli peg deflections converge to a binomial/normal bell curve.",
+            "simulation_spec_json": {
+                "mode": "galton_board",
+                "arena_shape": "triangle_pegs",
+                "palette": "neon_cyan",
+                "scale": "1024_balls",
+                "beats": {
+                    "question": "1,024個の玉を落とすと、どのビンが一番多くなる？",
+                    "guess_prompt": "端か中央か、1秒で予想してみてください。",
+                    "simulation_spec": "12-row Galton peg lattice with 1,024 elastic spheres",
+                    "result_summary": "中央のビンに約22%の玉が集中し、美しい正規分布を形成。",
+                    "explanation": "中心極限定理により、独立した左右分岐の和は正規分布へ収束します。",
+                },
+            },
+            "sources_json": [
+                {
+                    "title": "Galton board — Wikipedia",
+                    "url": "https://en.wikipedia.org/wiki/Galton_board",
+                },
+                {
+                    "title": "Central Limit Theorem — Wolfram MathWorld",
+                    "url": "https://mathworld.wolfram.com/CentralLimitTheorem.html",
+                },
+            ],
+        },
+        {
+            "channel": jp_channel,
+            "market_region": "JP",
+            "pillar": "algorithm_race",
+            "title": "A* vs Dijkstra vs BFS Maze Pathfinding Race",
+            "hook_question": "迷路を最速で解くアルゴリズムはどれだ？",
+            "hypothesis": "Heuristic-guided A* visits far fewer nodes than Dijkstra and BFS.",
+            "simulation_spec_json": {
+                "mode": "maze_pathfinding_race",
+                "arena_shape": "grid_maze",
+                "palette": "cyber_amber",
+                "scale": "64x64_grid",
+                "beats": {
+                    "question": "A*・ダイクストラ・BFS、迷路脱出が一番速いのは？",
+                    "guess_prompt": "ゴールへ最短で到達する探索線を予想しよう。",
+                    "simulation_spec": "64x64 procedural maze comparing A*, Dijkstra, and BFS",
+                    "result_summary": "A*が探索ノード数を約65%削減して1位でゴール。",
+                    "explanation": "マンハッタン距離ヒューリスティックが不要な探索枝を刈り取ります。",
+                },
+            },
+            "sources_json": [
+                {
+                    "title": "A* search algorithm — Wikipedia",
+                    "url": "https://en.wikipedia.org/wiki/A*_search_algorithm",
+                },
+                {
+                    "title": "Dijkstra's algorithm — MIT OpenCourseWare",
+                    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/",
+                },
+            ],
+        },
+        {
+            "channel": jp_channel,
+            "market_region": "JP",
+            "pillar": "what_if_physics",
+            "title": "Double Pendulum Chaos: 0.001 Radian Divergence Test",
+            "hook_question": "初期角度が0.001度違うだけで、軌道はどこまで変わる？",
+            "hypothesis": "Chaotic systems exhibit exponential divergence from tiny initial perturbations.",
+            "simulation_spec_json": {
+                "mode": "double_pendulum_chaos",
+                "arena_shape": "circular_arc",
+                "palette": "solar_flare",
+                "scale": "2_pendulums",
+                "beats": {
+                    "question": "0.001ラジアンだけズレた二重振り子は同じ動きをする？",
+                    "guess_prompt": "何秒目で2本の軌道が完全に分離するか予想しよう。",
+                    "simulation_spec": "RK4 double pendulum pair with 0.001 rad initial offset",
+                    "result_summary": "開始6秒で完全に別のカオス軌道へ分岐。",
+                    "explanation": "正のリャプノフ指数により微小誤差が指数関数的に増幅されます。",
+                },
+            },
+            "sources_json": [
+                {
+                    "title": "Double pendulum — Wikipedia",
+                    "url": "https://en.wikipedia.org/wiki/Double_pendulum",
+                },
+                {
+                    "title": "Chaos Theory — Stanford Encyclopedia of Philosophy",
+                    "url": "https://plato.stanford.edu/entries/chaos/",
+                },
+            ],
+        },
+        {
+            "channel": jp_channel,
+            "market_region": "JP",
+            "pillar": "probability_visual",
+            "title": "Monty Hall 1,000-Trial Switch vs Stay Simulation",
+            "hook_question": "ドアを変えると確率は本当に2倍になるのか？",
+            "hypothesis": "Switching doors wins 2/3 of trials while staying wins only 1/3.",
+            "simulation_spec_json": {
+                "mode": "monty_hall_sim",
+                "arena_shape": "three_gates",
+                "palette": "emerald_gold",
+                "scale": "1000_trials",
+                "beats": {
+                    "question": "3つのドアで選択を変えると勝率は上がる？",
+                    "guess_prompt": "変える派？変えない派？1,000回検証します。",
+                    "simulation_spec": "1,000 Monte Carlo trials comparing stay vs switch strategy",
+                    "result_summary": "変更あり約66.7%、変更なし約33.3%に収束。",
+                    "explanation": "司会者がハズレを開けることで残り1枚に2/3の確率が凝縮されます。",
+                },
+            },
+            "sources_json": [
+                {
+                    "title": "Monty Hall problem — Wikipedia",
+                    "url": "https://en.wikipedia.org/wiki/Monty_Hall_problem",
+                },
+                {
+                    "title": "Conditional Probability — Khan Academy",
+                    "url": "https://www.khanacademy.org/math/statistics-probability/probability-library",
+                },
+            ],
+        },
+        # 2 US Secondary
+        {
+            "channel": us_channel,
+            "market_region": "US",
+            "pillar": "algorithm_race",
+            "title": "QuickSort vs MergeSort vs RadixSort 500-Bar Race",
+            "hook_question": "Which sorting algorithm finishes 500 shuffled bars first?",
+            "hypothesis": "Non-comparative RadixSort beats O(n log n) comparison sorts on integer keys.",
+            "simulation_spec_json": {
+                "mode": "sorting_race",
+                "arena_shape": "bar_spectrum",
+                "palette": "rainbow_neon",
+                "scale": "500_elements",
+                "beats": {
+                    "question": "Which algorithm sorts 500 bars fastest at 0.0s?",
+                    "guess_prompt": "Pick QuickSort, MergeSort, or RadixSort before the race starts.",
+                    "simulation_spec": "500-element synchronized step race: QuickSort vs MergeSort vs RadixSort",
+                    "result_summary": "RadixSort finishes first in O(nk) passes without element swaps.",
+                    "explanation": "Comparison sorts are lower-bounded by Omega(n log n), while RadixSort buckets digits directly.",
+                    "hook_start_s": 0.0,
+                },
+            },
+            "sources_json": [
+                {
+                    "title": "Radix sort — Wikipedia",
+                    "url": "https://en.wikipedia.org/wiki/Radix_sort",
+                },
+                {
+                    "title": "Quicksort — NIST Dictionary of Algorithms and Data Structures",
+                    "url": "https://xlinux.nist.gov/dads/HTML/quicksort.html",
+                },
+            ],
+        },
+        {
+            "channel": us_channel,
+            "market_region": "US",
+            "pillar": "what_if_physics",
+            "title": "Elastic Collision Pi Estimator: 100:1 Mass Ratio",
+            "hook_question": "Can two colliding blocks actually compute the digits of Pi?",
+            "hypothesis": "A 100^k mass ratio produces floor(pi * 10^k) elastic collisions.",
+            "simulation_spec_json": {
+                "mode": "elastic_collision_pi",
+                "arena_shape": "wall_track",
+                "palette": "ice_cobalt",
+                "scale": "100_to_1_mass",
+                "beats": {
+                    "question": "Can 100:1 colliding blocks count the digits of Pi?",
+                    "guess_prompt": "Guess the exact collision count before the heavy block reverses.",
+                    "simulation_spec": "Frictionless 1D wall-block elastic collision with 100:1 mass ratio",
+                    "result_summary": "Total collisions equal exactly 31 — the first two digits of Pi.",
+                    "explanation": "Energy and momentum conservation map phase-space bounces to arctan angles totaling pi.",
+                    "hook_start_s": 0.0,
+                },
+            },
+            "sources_json": [
+                {
+                    "title": "Galperin's billiard Pi estimator — Wikipedia",
+                    "url": "https://en.wikipedia.org/wiki/Galperin%27s_billiard_system",
+                },
+                {
+                    "title": "Elastic Collision — HyperPhysics (Georgia State University)",
+                    "url": "http://hyperphysics.phy-astr.gsu.edu/hbase/elacol.html",
+                },
+            ],
+        },
+    ]
+
+    seeded = 0
+    skipped = 0
+    created_ids: list[int] = []
+    for item in seeds:
+        ch = item["channel"]
+        existing = session.scalar(
+            select(CreativeIdea)
+            .where(CreativeIdea.channel_id == ch.id, CreativeIdea.title == item["title"])
+            .limit(1)
+        )
+        if existing is not None:
+            skipped += 1
+            continue
+
+        beats = item["simulation_spec_json"].get("beats")
+        idea = create_grounded_idea(
+            session,
+            channel_id=ch.id,
+            pillar=item["pillar"],
+            title=item["title"],
+            hook_question=item["hook_question"],
+            hypothesis=item["hypothesis"],
+            simulation_spec_json=item["simulation_spec_json"],
+            sources_json=item["sources_json"],
+            beats=beats,
+            market_region=item["market_region"],
+        )
+        seeded += 1
+        created_ids.append(idea.id)
+
+    return {
+        "seeded": seeded,
+        "skipped": skipped,
+        "total": seeded + skipped,
+        "created_ids": created_ids,
+    }
+
+
+def backfill_fingerprints_from_publish_records(session: Session) -> int:
+    """Idempotently populate CreativeFingerprint from existing PublishRecord rows."""
+    records = session.scalars(select(PublishRecord).order_by(PublishRecord.id.asc())).all()
+    inserted = 0
+    for pr in records:
+        title = (pr.title or "").strip()
+        sha = (pr.content_sha256 or "").strip() or None
+        if not title and not sha:
+            continue
+
+        if sha is not None:
+            existing = session.scalar(
+                select(CreativeFingerprint)
+                .where(
+                    CreativeFingerprint.channel_id == pr.channel_id,
+                    CreativeFingerprint.content_sha256 == sha,
+                )
+                .limit(1)
+            )
+        else:
+            existing = session.scalar(
+                select(CreativeFingerprint)
+                .where(
+                    CreativeFingerprint.channel_id == pr.channel_id,
+                    CreativeFingerprint.title == title[:300],
+                )
+                .limit(1)
+            )
+
+        if existing is not None:
+            continue
+
+        pillar = "general"
+        mode = ""
+        hook = ""
+        if pr.project_id is not None:
+            proj = session.get(ProductionProject, pr.project_id)
+            if proj is not None:
+                pillar = proj.pillar or "general"
+                brief = proj.brief_json if isinstance(proj.brief_json, dict) else {}
+                hook = str(brief.get("hook_question") or "")
+                sim_spec = brief.get("simulation_spec")
+                if isinstance(sim_spec, dict):
+                    mode = str(sim_spec.get("mode") or "")
+
+        session.add(
+            CreativeFingerprint(
+                channel_id=pr.channel_id,
+                project_id=pr.project_id,
+                output_id=pr.output_id,
+                pillar=pillar,
+                mode=mode,
+                title=title[:300],
+                hook=hook,
+                content_sha256=sha,
+            )
+        )
+        inserted += 1
+
+    if inserted > 0:
+        session.commit()
+    return inserted
