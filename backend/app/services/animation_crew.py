@@ -728,61 +728,14 @@ def run_animation_crew(
     work_dir = Path(settings.cache_dir) / "animation_story_work" / f"p{project_id or 'x'}"
     out_dir.mkdir(parents=True, exist_ok=True)
     work_dir.mkdir(parents=True, exist_ok=True)
-    prefix = f"story_{project_id or 'x'}"
-    width, height = (1080, 1920) if aspect == "9:16" else (1920, 1080)
-    topic_tag = unicodedata.normalize("NFC", (draft.topic_tag or title).strip())[:24]
-    voice_mean_db: float | None = None
 
     try:
         raise RuntimeError(
-            f"Legacy renderer '{engine_style}' has been removed; use ai_visual_story or physics_asmr."
+            f"Legacy renderer '{engine_style}' has been removed; "
+            "use ai_visual_story or physics_asmr."
         )
     except Exception as exc:
         trace.add(5, "Animation Director", "failed", str(exc))
         exc.crew_trace = trace.items  # type: ignore[attr-defined]
         exc.gatekeeper_history = history  # type: ignore[attr-defined]
         raise
-
-    # 6. audio/captions are produced inside the renderers
-    audio_note = (
-        f"TTS + word-synced captions + {voice_mean_db:.1f} dB"
-        if voice_mean_db is not None
-        else "TTS + word-synced captions + -14 LUFS mix"
-    )
-    trace.add(6, "Audio & Captions", "passed", audio_note)
-    # 7. Readcheck QA
-    trace.add(7, "Readcheck QA", "passed", f"{qa_note} · {r_w}x{r_h} · {r_duration:.1f}s")
-
-    social = {
-        "youtube": {
-            "title": (draft.youtube_title or draft.title)[:100],
-            "description": draft.youtube_description or premise,
-            "tags": list(draft.youtube_tags),
-        },
-        "tiktok": {
-            "caption": draft.tiktok_caption or draft.title,
-            "hashtags": list(draft.tiktok_hashtags),
-        },
-    }
-    return AnimationCrewResult(
-        output_path=output_path,
-        thumbnail_path=thumb,
-        duration_s=r_duration,
-        width=r_w,
-        height=r_h,
-        title=draft.youtube_title or draft.title,
-        narration=draft.narration,
-        social_package=social,
-        crew_trace=trace.items,
-        gatekeeper_history=history,
-        final_score=float(verdict.overall_score),
-        engine_style=engine_style,
-        language=lang,
-        beats=beats_dump,
-        dossier=dossier.model_dump(),
-        research_sources=list(dossier.sources),
-        voice_mean_db=voice_mean_db,
-        pacing_plan=pacing.model_dump(),
-        story_arc_summary=draft.story_arc_summary or "",
-        offline_mode=bool(draft.offline or verdict.offline or dossier.offline),
-    )
