@@ -149,7 +149,11 @@ def build_monetization_block(session: Session, channel: Channel) -> dict[str, An
     yt_pinned = pinned_comment
     fb_pinned = pinned_comment
     x_first_reply = f"{disclosure} — {lines[0]}"
-    ig_bio_cta = f"Link in bio: {primary_label} ({primary_url})" if primary_url else f"Link in bio: {primary_label}"
+    ig_bio_cta = (
+        f"Link in bio: {primary_label} ({primary_url})"
+        if primary_url
+        else f"Link in bio: {primary_label}"
+    )
 
     return {
         "description_footer": footer,
