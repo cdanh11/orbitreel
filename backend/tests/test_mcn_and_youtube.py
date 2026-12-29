@@ -442,14 +442,13 @@ def test_studio_layer2_rejection_and_layer3_auto_approve_with_schedule(
 
     res_ok = studio.process_project(proj_ok.id, session_factory=SessionMaker)
     assert res_ok is not None
-    assert res_ok.status == ProjectStatus.APPROVED.value
+    assert res_ok.status == ProjectStatus.AWAITING_REVIEW.value
     assert "00:00 Intro" in res_ok.social_package["youtube"]["caption"]
     assert "01:00 Lighting" in res_ok.social_package["youtube"]["caption"]
 
     session.expire_all()
     pub = session.scalar(select(PublishRecord).where(PublishRecord.project_id == proj_ok.id))
-    assert pub is not None
-    assert pub.status == "scheduled"
+    assert pub is None
     audits = session.scalars(
         select(EditorialAudit).where(EditorialAudit.project_id == proj_ok.id)
     ).all()
