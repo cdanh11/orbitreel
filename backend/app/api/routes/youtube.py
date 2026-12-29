@@ -25,6 +25,7 @@ from app.models import (
     Channel,
     ChannelComment,
     ChannelMetricSnapshot,
+    Job,
     Output,
     ProductionProject,
     ProjectStatus,
@@ -636,6 +637,61 @@ def _build_db_pipeline_progress(session: Session) -> dict[str, Any]:
     }
 
 
+def _build_db_job_summary(session: Session) -> dict[str, Any]:
+    proj_rows = session.execute(
+        select(ProductionProject.status, func.count(ProductionProject.id)).group_by(
+            ProductionProject.status
+        )
+    ).all()
+    projects_by_status = {str(s): int(c) for s, c in proj_rows}
+    total_projects = sum(projects_by_status.values())
+
+    published_count = int(
+        session.scalar(
+            select(func.count(PublishRecord.id)).where(PublishRecord.status == "published")
+        )
+        or 0
+    )
+    now_naive = datetime.now(UTC).replace(tzinfo=None)
+    active_leases = int(
+        session.scalar(
+            select(func.count(Job.id)).where(
+                Job.lease_owner.is_not(None),
+                Job.lease_until.is_not(None),
+                Job.lease_until > now_naive,
+            )
+        )
+        or 0
+    )
+    needs_reconcile = int(
+        session.scalar(
+            select(func.count(Job.id)).where(Job.step_state == "needs_reconcile")
+        )
+        or 0
+    )
+
+    approved = projects_by_status.get("approved", 0)
+    return {
+        "total_projects": total_projects,
+        "awaiting_review": projects_by_status.get("awaiting_review", 0),
+        "approved": approved,
+        "rejected": projects_by_status.get("rejected", 0),
+        "running": sum(
+            projects_by_status.get(s, 0)
+            for s in ("analyzing", "scripting", "sourcing", "rendering", "qa_checking")
+        ),
+        "queued": sum(
+            projects_by_status.get(s, 0)
+            for s in ("draft", "awaiting_script_approval", "awaiting_review")
+        ),
+        "failed": projects_by_status.get("failed", 0),
+        "done": approved,
+        "published_count": published_count,
+        "active_leases": active_leases,
+        "needs_reconcile": needs_reconcile,
+    }
+
+
 def _serialize_active_alerts(session: Session, limit: int = 20) -> list[dict[str, Any]]:
     alerts = list_active_alerts(session, limit=limit)
     return [
@@ -671,10 +727,17 @@ def reconcile_youtube_uploads(
         targets = fleet or channels
 
     results = [reconcile_channel_uploads(ch, session, max_results=max_results) for ch in targets]
+    total_fetched = sum(int(r.get("total_fetched") or 0) for r in results)
+    total_created = sum(int(r.get("created") or 0) for r in results)
+    total_updated = sum(int(r.get("updated") or 0) for r in results)
     return {
+        "total_channels": len(results),
         "reconciled_channels": len(results),
-        "total_created": sum(int(r.get("created") or 0) for r in results),
-        "total_updated": sum(int(r.get("updated") or 0) for r in results),
+        "total_fetched": total_fetched,
+        "created": total_created,
+        "updated": total_updated,
+        "total_created": total_created,
+        "total_updated": total_updated,
         "results": results,
     }
 
@@ -693,6 +756,7 @@ def youtube_live_tracker(
         and (now - float(_LIVE_TRACKER_CACHE.get("ts") or 0.0)) < _LIVE_TRACKER_TTL_S
     ):
         cached["pipeline_progress"] = _build_db_pipeline_progress(session)
+        cached["job_summary"] = _build_db_job_summary(session)
         cached["active_alerts"] = _serialize_active_alerts(session)
         cached["disk_usage"] = get_disk_usage_report()
         return cached
@@ -827,6 +891,10 @@ def youtube_live_tracker(
                     "top_video_views": top_v["views"] if top_v else 0,
                     "top_geographies": top_geos,
                     "target_market_share_pct": target_share,
+                    "retention": {
+                        "average_view_duration_s": retention["average_view_duration_s"],
+                        "average_view_percentage": retention["average_view_percentage"],
+                    },
                     "average_view_duration_s": retention["average_view_duration_s"],
                     "average_view_percentage": retention["average_view_percentage"],
                     "ypp_2027": ypp_2027,
@@ -873,6 +941,7 @@ def youtube_live_tracker(
         category_rows[0]["is_winner"] = True
 
     pipeline_progress = _build_db_pipeline_progress(session)
+    job_summary = _build_db_job_summary(session)
     active_alerts = _serialize_active_alerts(session)
     disk_usage = get_disk_usage_report()
     avg_dur_s = (
@@ -884,6 +953,19 @@ def youtube_live_tracker(
         round(sum(c["average_view_percentage"] for c in channel_rows) / len(channel_rows), 2)
         if channel_rows
         else 0.0
+    )
+    agg_watch_hours = sum(
+        float((c.get("ypp_2027") or {}).get("current_watch_hours") or 0.0) for c in channel_rows
+    )
+    agg_shorts_views_90d = sum(
+        int((c.get("ypp_2027") or {}).get("current_shorts_views_90d") or 0) for c in channel_rows
+    )
+    agg_ypp_2027 = _build_ypp_2027_progress(
+        subscribers=total_subs,
+        watch_hours_365d=agg_watch_hours,
+        shorts_views_90d=agg_shorts_views_90d,
+        avg_view_percentage=avg_pct,
+        total_views=total_views,
     )
 
     recommendations = [
@@ -947,6 +1029,8 @@ def youtube_live_tracker(
         "category_performance": category_rows,
         "recommendations": recommendations,
         "pipeline_progress": pipeline_progress,
+        "job_summary": job_summary,
+        "ypp_2027": agg_ypp_2027,
         "active_alerts": active_alerts,
         "disk_usage": disk_usage,
     }
