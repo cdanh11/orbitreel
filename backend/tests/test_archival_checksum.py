@@ -67,7 +67,7 @@ def test_archival_preserves_local_mp4_on_mismatch_or_meta_failure(
             return SimpleNamespace(returncode=0, stdout='[{"id": "folder_1"}]', stderr="")
         if cmd[1:3] == ["mutate", "upload"]:
             return SimpleNamespace(returncode=0, stdout='{"id": "drv_1"}', stderr="")
-        if cmd[1:3] == ["readonly", "meta"]:
+        if cmd[1:3] == ["readonly", "info"]:
             return SimpleNamespace(returncode=meta_rc, stdout=meta_stdout, stderr="meta err")
         raise AssertionError(f"Unexpected command: {cmd}")
 
@@ -96,7 +96,7 @@ def test_archival_deletes_local_mp4_only_when_checksum_verified(
             return SimpleNamespace(returncode=0, stdout='[{"id": "folder_1"}]', stderr="")
         if cmd[1:3] == ["mutate", "upload"]:
             return SimpleNamespace(returncode=0, stdout='{"id": "drv_ok"}', stderr="")
-        if cmd[1:3] == ["readonly", "meta"]:
+        if cmd[1:3] == ["readonly", "info"]:
             return SimpleNamespace(
                 returncode=0,
                 stdout=json.dumps(
