@@ -68,21 +68,8 @@ def _clamp_text(text: str, max_len: int) -> str:
     return f"{trimmed}…"
 
 
-def _ensure_blog_word_range(body: str, title: str, summary: str, min_words: int = 150, max_words: int = 300) -> str:
+def _ensure_blog_word_range(body: str, title: str, summary: str, max_words: int = 300) -> str:
     text = (body or "").strip()
-    words = text.split()
-    if len(words) < min_words:
-        filler = (
-            f" When we created '{title}', every detail was crafted to immerse viewers in a cohesive, "
-            f"memorable atmosphere. {summary or 'From visual pacing to subtle sound design, each layer works together to tell a story without rushing.'} "
-            "Many creators overlook how pacing and texture shape emotional resonance, yet those quiet moments "
-            "are often what audiences replay and share with friends. Whether you are watching on a big screen "
-            "after a long day or catching a quick break on mobile, we wanted this piece to feel intentional "
-            "and deeply engaging from the first second to the final frame. "
-            "What stood out most to you in this piece, and what should we explore next?"
-        ).strip()
-        while len(text.split()) < min_words:
-            text = f"{text}\n\n{filler}".strip()
     words = text.split()
     if len(words) > max_words:
         text = " ".join(words[:max_words]).rstrip(",;:")
@@ -105,8 +92,8 @@ def _build_deterministic_package(
         yt_title = _clamp_text(f"{clean_title} | 3D Animated Short Film", 100)
         yt_desc = (
             f"{clean_title}\n\n{summary}\n\n"
-            "Crafted in 3D animation with atmospheric lighting, spatial audio, and cinematic pacing.\n"
-            "Subscribe for more original 3D short films and behind-the-scenes breakdowns."
+            "Crafted in 3D animation with atmospheric lighting and deliberate pacing.\n"
+            "Subscribe for more original 3D animated shorts."
         )
         yt_tags = ["3d animation", "short film", "3d film", "cgi", "storytelling", "orbitreel"]
         fb_hook = f"Wait until you see the final scene of '{clean_title}'."
@@ -132,12 +119,12 @@ def _build_deterministic_package(
             f"We built '{clean_title}' as an original 3D short film — every frame lit and paced for maximum atmosphere. Watch the opening:",
             240,
         )
-        x_reply = f"Full 4K version + breakdown on YouTube. What detail did you catch first in '{clean_title}'?"
+        x_reply = f"Watch '{clean_title}' on YouTube. What detail did you catch first?"
     else:
         yt_title = _clamp_text(f"{clean_title} | Deep ASMR & Ambient Soundscape", 100)
         yt_desc = (
             f"{clean_title}\n\n{summary}\n\n"
-            "Put on your headphones for crisp, soothing ASMR textures and uninterrupted relaxation.\n"
+            "Put on your headphones for a calm ambient soundscape.\n"
             "Like & subscribe for daily calming soundscapes."
         )
         yt_tags = ["asmr", "relaxing", "ambient", "sleep", "soundscape", "orbitreel"]
@@ -149,7 +136,7 @@ def _build_deterministic_package(
             f"Sometimes all it takes is ten seconds of crisp, intentional sound to quiet a noisy day. "
             f"That was our goal when designing '{clean_title}'.\n\n"
             f"This session focuses on {summary[:240]}. "
-            "We layered close-mic textures with gentle ambient resonance so the audio feels warm, tactile, "
+            "We paired gentle ambient sound design with steady visual pacing so the audio feels warm, "
             "and never harsh on headphones. Great ASMR is all about restraint: leaving enough space between "
             "each trigger so your mind can slow down and settle into the rhythm. Whether you use this for deep focus, "
             "unwinding after work, or drifting off to sleep, every transition was balanced to stay smooth and steady "
@@ -162,7 +149,7 @@ def _build_deterministic_package(
             f"Headphones recommended: '{clean_title}' — pure, unhurried ASMR textures designed to help you reset.",
             240,
         )
-        x_reply = f"Full-length uninterrupted session is live on YouTube. Which sound was your favorite?"
+        x_reply = f"Watch '{clean_title}' on YouTube. Which moment was your favorite?"
 
     blog_body = _ensure_blog_word_range(blog_body, clean_title, summary)
     return {
