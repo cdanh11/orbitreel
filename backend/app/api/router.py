@@ -14,6 +14,7 @@ from app.api.routes import (
     music,
     outputs,
     projects,
+    research,
     schedules,
     storybook,
     youtube,
@@ -31,6 +32,7 @@ api_router.include_router(projects.router)
 api_router.include_router(automation.router)
 api_router.include_router(mcn.router)
 api_router.include_router(youtube.router)
+api_router.include_router(research.router)
 api_router.include_router(commerce.router)
 api_router.include_router(distribution.router)
 api_router.include_router(dashboard.router)
