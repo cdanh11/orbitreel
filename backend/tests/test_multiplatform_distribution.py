@@ -1,4 +1,4 @@
-"""Tests for multiplatform content packager, social adapters, commerce settings, and distribution API."""
+"""Tests for multiplatform content packager, social adapters, commerce, & distribution API."""
 
 from __future__ import annotations
 
@@ -23,7 +23,9 @@ def test_content_packager_smart_routing_fallback_and_commerce(monkeypatch):
     asmr_pkg = generate_multiplatform_package(
         title="Midnight Rain on Ceramic Roof — Deep Sleep ASMR",
         content_kind="asmr",
-        script_or_summary="Soft rain droplets tapping on ceramic tiles with warm fireplace crackle.",
+        script_or_summary=(
+            "Soft rain droplets tapping on ceramic tiles with warm fireplace crackle."
+        ),
         language="en-US",
     )
     assert asmr_pkg["content_kind"] == "asmr"
