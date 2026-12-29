@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import threading
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine, event, text
+from sqlalchemy import create_engine, event, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
@@ -21,7 +22,6 @@ from app.models import (
     CreativeIdea,
     Job,
     JobStatus,
-    JobStep,
     Output,
     ProductionProject,
     PublishRecord,
@@ -271,3 +271,212 @@ def test_worker_cli_help() -> None:
     )
     assert proc.returncode == 0
     assert "--once" in proc.stdout
+
+
+def test_crash_mid_upload_recovery_produces_single_publish_record(ssot_session_factory) -> None:
+    with ssot_session_factory() as session:
+        ch = Channel(name="Crash Ch", slug="crash-ch", niche="physics")
+        session.add(ch)
+        session.commit()
+        session.refresh(ch)
+
+        job = Job(channel_id=ch.id, status=JobStatus.QUEUED.value, step_state="uploading")
+        session.add(job)
+        session.commit()
+        job_id = job.id
+        ch_id = ch.id
+
+    def upload_handler(session, j):
+        existing = session.scalar(
+            select(PublishRecord).where(
+                PublishRecord.channel_id == ch_id,
+                PublishRecord.content_sha256 == "crash-sha-1",
+                PublishRecord.status.in_(("queued", "scheduled", "published")),
+            )
+        )
+        if existing is None:
+            session.add(
+                PublishRecord(
+                    channel_id=ch_id,
+                    title="Crash Recovery Video",
+                    status="published",
+                    content_sha256="crash-sha-1",
+                )
+            )
+            session.flush()
+        # Simulate crash mid-upload on first attempt
+        raise RuntimeError("Simulated crash during upload")
+
+    engine = ProductionEngine(session_factory=ssot_session_factory, worker_id="w-crash")
+    engine.register_handler(ProductionState.UPLOADING, upload_handler)
+    assert engine.run_once() == job_id
+
+    # Simulate stale lease during uploading -> recovery marks needs_reconcile
+    with ssot_session_factory() as session:
+        j = session.get(Job, job_id)
+        j.status = JobStatus.RUNNING.value
+        j.step_state = ProductionState.UPLOADING.value
+        j.lease_owner = "w-crash"
+        j.lease_until = datetime.utcnow() - timedelta(seconds=10)
+        session.commit()
+
+        counts = recover_stale_jobs(session)
+        assert counts["needs_reconcile"] == 1
+
+    # Reconcile/retry handler: idempotent check ensures exactly 1 PublishRecord
+    with ssot_session_factory() as session:
+        j = session.get(Job, job_id)
+        j.status = JobStatus.QUEUED.value
+        j.step_state = ProductionState.UPLOADING.value
+        j.next_run_at = None
+        session.commit()
+
+    def idempotent_upload_handler(session, j):
+        existing = session.scalar(
+            select(PublishRecord).where(
+                PublishRecord.channel_id == ch_id,
+                PublishRecord.content_sha256 == "crash-sha-1",
+                PublishRecord.status.in_(("queued", "scheduled", "published")),
+            )
+        )
+        if existing is None:
+            session.add(
+                PublishRecord(
+                    channel_id=ch_id,
+                    title="Crash Recovery Video",
+                    status="published",
+                    content_sha256="crash-sha-1",
+                )
+            )
+        return ProductionState.PUBLISHED
+
+    engine2 = ProductionEngine(session_factory=ssot_session_factory, worker_id="w-recover")
+    engine2.register_handler(ProductionState.UPLOADING, idempotent_upload_handler)
+    assert engine2.run_once() == job_id
+
+    with ssot_session_factory() as session:
+        records = session.scalars(
+            select(PublishRecord).where(PublishRecord.channel_id == ch_id)
+        ).all()
+        assert len(records) == 1
+
+
+def test_two_worker_contention_over_50_jobs_runs_each_once(ssot_session_factory) -> None:
+    with ssot_session_factory() as session:
+        ch = Channel(name="Contention Ch", slug="contention-ch", niche="tech")
+        session.add(ch)
+        session.commit()
+        session.refresh(ch)
+
+        for _ in range(50):
+            session.add(Job(channel_id=ch.id, status=JobStatus.QUEUED.value, step_state="planned"))
+        session.commit()
+
+    executed_ids: list[int] = []
+    exec_lock = threading.Lock()
+
+    def make_worker(name: str):
+        eng = ProductionEngine(session_factory=ssot_session_factory, worker_id=name)
+
+        def _handler(_session, j):
+            with exec_lock:
+                executed_ids.append(j.id)
+            return ProductionState.SCRIPTED
+
+        eng.register_handler(ProductionState.PLANNED, _handler)
+        return eng
+
+    w1 = make_worker("worker-1")
+    w2 = make_worker("worker-2")
+
+    def _drain(eng: ProductionEngine) -> None:
+        while eng.run_once() is not None:
+            pass
+
+    t1 = threading.Thread(target=_drain, args=(w1,))
+    t2 = threading.Thread(target=_drain, args=(w2,))
+    t1.start()
+    t2.start()
+    t1.join(timeout=30)
+    t2.join(timeout=30)
+
+    assert len(executed_ids) == 50
+    assert len(set(executed_ids)) == 50
+
+
+def test_jp_failure_after_us_success_never_reuploads_us(ssot_session_factory) -> None:
+    with ssot_session_factory() as session:
+        ch_us = Channel(name="US Ch", slug="us-ch", market_region="US", language="en")
+        ch_jp = Channel(name="JP Ch", slug="jp-ch", market_region="JP", language="ja")
+        session.add_all([ch_us, ch_jp])
+        session.commit()
+        session.refresh(ch_us)
+        session.refresh(ch_jp)
+        us_id, jp_id = ch_us.id, ch_jp.id
+
+        job = Job(channel_id=us_id, status=JobStatus.QUEUED.value, step_state="uploading")
+        session.add(job)
+        session.commit()
+        job_id = job.id
+
+    upload_counts = {"US": 0, "JP": 0}
+    jp_should_fail = True
+
+    def multimarket_upload(session, _j):
+        for market, cid in (("US", us_id), ("JP", jp_id)):
+            existing = session.scalar(
+                select(PublishRecord).where(
+                    PublishRecord.channel_id == cid,
+                    PublishRecord.content_sha256 == f"mm-{market}",
+                    PublishRecord.status.in_(("queued", "scheduled", "published")),
+                )
+            )
+            if existing is not None:
+                continue
+            if market == "JP" and jp_should_fail:
+                raise RuntimeError("JP upload network timeout")
+            upload_counts[market] += 1
+            session.add(
+                PublishRecord(
+                    channel_id=cid,
+                    title=f"{market} Video",
+                    status="published",
+                    content_sha256=f"mm-{market}",
+                )
+            )
+            session.flush()
+        return ProductionState.PUBLISHED
+
+    eng = ProductionEngine(session_factory=ssot_session_factory, worker_id="w-mm")
+    eng.register_handler(ProductionState.UPLOADING, multimarket_upload)
+    assert eng.run_once() == job_id
+
+    # Reset job to retry JP, now JP succeeds
+    jp_should_fail = False
+    with ssot_session_factory() as session:
+        j = session.get(Job, job_id)
+        j.status = JobStatus.QUEUED.value
+        j.step_state = ProductionState.UPLOADING.value
+        j.next_run_at = None
+        session.commit()
+
+    assert eng.run_once() == job_id
+    assert upload_counts["US"] == 1
+    assert upload_counts["JP"] == 1
+
+
+def test_autopilot_12h_load_state_raises_on_corrupt_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services import autopilot_12h
+
+    corrupt_path = tmp_path / "autopilot_state.json"
+    corrupt_path.write_text("{corrupt-json", encoding="utf-8")
+    monkeypatch.setattr(autopilot_12h, "STATE_PATH", corrupt_path)
+
+    with pytest.raises(RuntimeError, match="Corrupt autopilot state JSON"):
+        autopilot_12h.load_state()
+
+    corrupt_path.write_text("[1, 2, 3]", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="Invalid autopilot state structure"):
+        autopilot_12h.load_state()
