@@ -1,6 +1,9 @@
 """Modular 2D Physics ASMR subpackage (config, draw_core, sim_core)."""
 
 from app.render.physics.config import (
+    _FINALE_TEXTS,
+    _HOOK_DEFAULTS,
+    _PIXEL_ART_PATTERNS,
     BALL_MULTIPLY_VARIANTS,
     PALETTES,
     PHYSICS_MODES,
@@ -8,14 +11,11 @@ from app.render.physics.config import (
     PhysicsASMRConfig,
     PhysicsASMRResult,
     _Ball,
-    _FINALE_TEXTS,
     _FloatTag,
     _GlassShard,
-    _HOOK_DEFAULTS,
-    _PIXEL_ART_PATTERNS,
     _Particle,
-    _Shockwave,
     _resolve_ball_multiply_variant,
+    _Shockwave,
     choose_defaults_for_language,
 )
 from app.render.physics.draw_core import (
