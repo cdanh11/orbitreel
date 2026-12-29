@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import shutil
 import subprocess
 from datetime import datetime, timedelta
@@ -51,6 +52,17 @@ def _extract_items(payload: Any) -> list[dict[str, Any]]:
 
 
 def _gdrive_bin() -> str:
+    """Resolve gdrive binary respecting exact PATH directory order (shim .cmd before raw .exe)."""
+    path_env = os.environ.get("PATH", "")
+    for raw_dir in path_env.split(os.pathsep):
+        d = raw_dir.strip().strip('"')
+        if not d:
+            continue
+        base = Path(d)
+        for name in ("gdrive.cmd", "gdrive.exe", "gdrive.bat", "gdrive"):
+            candidate = base / name
+            if candidate.is_file():
+                return str(candidate)
     return shutil.which("gdrive") or "gdrive"
 
 
@@ -148,7 +160,7 @@ def _extract_meta_dict(payload: Any) -> dict[str, Any]:
 
 def _verify_drive_upload(file_id: str, mp4_path: Path) -> None:
     """Verify uploaded Drive file size and/or md5Checksum against local MP4."""
-    meta_res = _run_gdrive(["readonly", "meta", file_id, "--json"], timeout=60)
+    meta_res = _run_gdrive(["readonly", "info", file_id, "--json"], timeout=60)
     meta = _extract_meta_dict(meta_res)
     if not meta:
         raise RuntimeError(f"Drive metadata trống cho {mp4_path.name} ({file_id})")
