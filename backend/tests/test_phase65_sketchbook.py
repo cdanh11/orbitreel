@@ -6,11 +6,9 @@ import json
 import shutil
 import subprocess
 from pathlib import Path
-from types import SimpleNamespace
 
 import httpx
 import pytest
-from PIL import Image
 
 from app.core.config import get_settings
 from app.providers import web_research
