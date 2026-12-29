@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from datetime import UTC, datetime
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -16,8 +16,8 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.db import get_session
+from app.core.security import require_api_key
 from app.models import Channel, MonetizationOffer, Output, PublishRecord
-from app.publishers.social_adapters import stage_browser_queue_manifest
 from app.services.commerce import (
     build_monetization_block,
     get_monetization_settings,
@@ -30,6 +30,7 @@ router = APIRouter(prefix="/distribution", tags=["distribution"])
 logger = logging.getLogger(__name__)
 
 _TRACKED_PLATFORMS = ("youtube", "facebook", "instagram", "x")
+_MANIFEST_ID_RE = re.compile(r"^[a-z_]+_\d{8}T\d{6}Z_\w+$")
 
 
 def _normalize_platform_bucket(platform: str) -> str:
@@ -120,11 +121,13 @@ def _extract_meta_for_platform(pkg: dict[str, Any], platform: str, title: str) -
     return {"title": title, "caption": "", "hashtags": []}
 
 
-@router.post("/package")
+@router.post("/package", dependencies=[Depends(require_api_key)])
 def create_distribution_package(
     body: PackageRequest,
     session: Session = Depends(get_session),
 ) -> dict[str, Any]:
+    if body.stage_queue and not get_settings().social_publish_enabled:
+        raise HTTPException(status_code=403, detail="Social publishing is disabled")
     settings_data = get_monetization_settings()
     include_commerce = (
         bool(body.include_commerce)
@@ -162,22 +165,10 @@ def create_distribution_package(
 
     if body.stage_queue:
         target_platforms = body.platforms or pkg.get("recommended_platforms") or []
-        output_obj = SimpleNamespace(id=body.output_id, path=resolved_video_path)
         item_status = "scheduled" if body.scheduled_at is not None else "queued"
-        scheduled_iso = body.scheduled_at.isoformat() if body.scheduled_at is not None else None
 
         for plat in target_platforms:
             meta = _extract_meta_for_platform(pkg, plat, body.title)
-            meta["content_kind"] = pkg.get("content_kind", body.content_kind)
-            meta["scheduled_at"] = scheduled_iso
-
-            extra: dict[str, Any] = {"status": item_status}
-            if plat == "x":
-                extra["clip_path"] = resolved_video_path
-                extra["hook_tweet"] = meta.get("hook_tweet", "")
-                extra["first_reply"] = meta.get("first_reply", "")
-
-            rec_id: int | None = None
             if channel is not None:
                 rec = PublishRecord(
                     project_id=body.project_id,
@@ -191,20 +182,7 @@ def create_distribution_package(
                 )
                 session.add(rec)
                 session.flush()
-                rec_id = rec.id
                 publish_record_ids.append(rec.id)
-                extra["publish_record_id"] = rec.id
-
-            _mid, manifest_path, manifest = stage_browser_queue_manifest(
-                platform=plat,
-                output=output_obj,
-                meta=meta,
-                extra=extra,
-            )
-            manifest["manifest_path"] = str(manifest_path)
-            if rec_id is not None:
-                manifest["publish_record_id"] = rec_id
-            staged_manifests.append(manifest)
 
         if channel is not None:
             session.commit()
@@ -287,11 +265,15 @@ def get_distribution_queue(session: Session = Depends(get_session)) -> dict[str,
     }
 
 
-@router.post("/mark-published")
+@router.post("/mark-published", dependencies=[Depends(require_api_key)])
 def mark_distribution_published(
     body: MarkPublishedRequest,
     session: Session = Depends(get_session),
 ) -> dict[str, Any]:
+    if not get_settings().social_publish_enabled:
+        raise HTTPException(status_code=403, detail="Social publishing is disabled")
+    if not _MANIFEST_ID_RE.match(body.id):
+        raise HTTPException(status_code=422, detail="Invalid manifest ID format")
     queue_dir = _social_queue_dir()
     matched_path: Path | None = None
     manifest_data: dict[str, Any] | None = None
@@ -356,6 +338,6 @@ def read_commerce_settings() -> dict[str, Any]:
     return get_monetization_settings()
 
 
-@router.patch("/commerce-settings")
+@router.patch("/commerce-settings", dependencies=[Depends(require_api_key)])
 def update_commerce_settings(body: CommerceSettingsPatch) -> dict[str, Any]:
     return set_monetization_auto_inject(body.monetization_auto_inject)
