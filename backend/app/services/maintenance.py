@@ -185,7 +185,7 @@ def cleanup_intermediate_media(
     dry_run: bool = False,
     cache_max_age_days: int = 7,
 ) -> dict[str, object]:
-    """Safely clean intermediate artifacts in cutroom_demos/ and cache/ while preserving final_*.mp4 and out/."""
+    """Safely clean intermediate artifacts in cutroom_demos/ & cache/, keeping final_*.mp4."""
     settings = get_settings()
     cache_dir = Path(settings.cache_dir)
     out_dir = Path(settings.out_dir)
