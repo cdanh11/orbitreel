@@ -1,6 +1,7 @@
 const BASE = '/api'
 
 const SCHEDULER_KEY_KEY = 'scheduler_api_key'
+const ORBITREEL_API_KEY_KEY = 'orbitreel_api_key'
 
 export function getSchedulerApiKey(): string {
   return localStorage.getItem(SCHEDULER_KEY_KEY) || ''
@@ -8,6 +9,21 @@ export function getSchedulerApiKey(): string {
 
 export function setSchedulerApiKey(key: string): void {
   localStorage.setItem(SCHEDULER_KEY_KEY, key)
+}
+
+export function getOrbitReelApiKey(): string {
+  if (typeof localStorage === 'undefined') return ''
+  return localStorage.getItem(ORBITREEL_API_KEY_KEY) || ''
+}
+
+export function setOrbitReelApiKey(key: string): void {
+  if (typeof localStorage === 'undefined') return
+  const trimmed = key.trim()
+  if (trimmed) {
+    localStorage.setItem(ORBITREEL_API_KEY_KEY, trimmed)
+  } else {
+    localStorage.removeItem(ORBITREEL_API_KEY_KEY)
+  }
 }
 
 export class ApiError extends Error {
@@ -21,7 +37,19 @@ export class ApiError extends Error {
 }
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(BASE + path, init)
+  const apiKey = getOrbitReelApiKey()
+  let requestInit = init
+  if (apiKey) {
+    const headers = new Headers(init?.headers)
+    if (!headers.has('X-API-Key')) {
+      headers.set('X-API-Key', apiKey)
+    }
+    requestInit = {
+      ...init,
+      headers,
+    }
+  }
+  const res = await fetch(BASE + path, requestInit)
   if (!res.ok) {
     throw new ApiError(res.status, await res.text())
   }
@@ -1635,6 +1663,117 @@ export interface LiveTrackerGeoItem {
   share_pct: number
 }
 
+export interface AnalyticsRetention {
+  average_view_duration_s: number
+  average_view_percentage: number
+  source?: string
+}
+
+export interface Ypp2027DecisionGate6w {
+  shorts_retention_target: number
+  long_retention_target: number
+  subs_per_1k_views_target: number
+  current_shorts_retention?: number
+  current_long_retention?: number
+  current_subs_per_1k_views?: number
+}
+
+export interface Ypp2027Progress {
+  fan_funding_subs_target: number
+  full_subs_target: number
+  watch_hours_target: number
+  shorts_views_90d_target: number
+  current_subs?: number
+  current_watch_hours?: number
+  current_shorts_views_90d?: number
+  fan_funding_pct?: number
+  full_subs_pct?: number
+  watch_hours_pct?: number
+  shorts_views_pct?: number
+  decision_gate_6w?: Ypp2027DecisionGate6w
+}
+
+export interface SystemAlertItem {
+  id: number
+  severity: 'info' | 'warning' | 'error' | 'critical' | string
+  category: string
+  title: string
+  detail: string
+  resolved: boolean
+  resolved_at?: string | null
+  created_at: string
+}
+
+export interface DiskUsageDirectory {
+  path: string
+  bytes: number
+  mb: number
+  gb: number
+}
+
+export interface DiskUsageReport {
+  disk_cap_gb: number
+  total_bytes: number
+  total_mb: number
+  total_gb: number
+  usage_pct: number
+  over_cap: boolean
+  directories: Record<string, DiskUsageDirectory>
+}
+
+export interface DiskCleanupResult {
+  removed_files: number
+  freed_bytes: number
+  preserved_final_count?: number
+  by_root?: Record<string, { removed_files: number; freed_bytes: number }>
+  disk_usage?: DiskUsageReport
+}
+
+export interface CreativeIdeaSource {
+  title?: string
+  url?: string
+  note?: string
+}
+
+export interface CreativeIdeaItem {
+  id: number
+  channel_id: number
+  pillar: 'probability_visual' | 'algorithm_race' | 'what_if_physics' | string
+  title: string
+  hook_question: string
+  hypothesis: string
+  simulation_spec_json: Record<string, unknown>
+  sources_json: Array<string | CreativeIdeaSource>
+  brand_safety_score: number
+  status: string
+  created_at?: string
+  updated_at?: string
+}
+
+export interface CreativeIdeaCreateInput {
+  channel_id: number
+  pillar: string
+  title: string
+  hook_question: string
+  hypothesis?: string
+  simulation_spec_json?: Record<string, unknown>
+  sources_json: Array<string | CreativeIdeaSource>
+}
+
+export interface ProductionJobSummary {
+  total_projects?: number
+  awaiting_review?: number
+  approved?: number
+  rejected?: number
+  running?: number
+  queued?: number
+  failed?: number
+  done?: number
+  published_count?: number
+  active_leases?: number
+  needs_reconcile?: number
+}
+
 export interface LiveTrackerChannel {
   channel_id: number
   name: string
@@ -1650,6 +1789,10 @@ export interface LiveTrackerChannel {
   top_video_views: number
   top_geographies?: LiveTrackerGeoItem[]
   target_market_share_pct?: number
+  retention?: AnalyticsRetention
+  average_view_duration_s?: number
+  average_view_percentage?: number
+  ypp_2027?: Ypp2027Progress
 }
 
 export interface LiveTrackerVideo {
@@ -1704,10 +1847,48 @@ export interface YoutubeLiveTrackerResponse {
   category_performance: LiveTrackerCategory[]
   recommendations: LiveTrackerRecommendation[]
   pipeline_progress: LiveTrackerPipeline
+  active_alerts?: SystemAlertItem[]
+  disk_usage?: DiskUsageReport
+  job_summary?: ProductionJobSummary
+  ypp_2027?: Ypp2027Progress
 }
 
 export const getYoutubeLiveTracker = (refresh = false) =>
   api<YoutubeLiveTrackerResponse>(`/youtube/live-tracker${refresh ? '?refresh=true' : ''}`)
+
+export interface YouTubeReconcileResult {
+  total_channels?: number
+  total_fetched?: number
+  created?: number
+  updated?: number
+  results?: Array<Record<string, unknown>>
+}
+
+export const reconcileYouTube = () =>
+  api<YouTubeReconcileResult>('/youtube/reconcile', { method: 'POST' })
+
+export const getSystemAlerts = () => api<SystemAlertItem[]>('/alerts')
+
+export const resolveSystemAlert = (id: number) =>
+  api<SystemAlertItem>(`/alerts/${id}/resolve`, { method: 'POST' })
+
+export const getDiskUsage = () => api<DiskUsageReport>('/outputs/disk-usage')
+
+export const cleanupIntermediateDisk = () =>
+  api<DiskCleanupResult>('/outputs/cleanup-disk', { method: 'POST' })
+
+export const getResearchIdeas = (channelId?: number) =>
+  api<CreativeIdeaItem[]>(`/research/ideas${channelId ? `?channel_id=${channelId}` : ''}`)
+
+export const createResearchIdea = (input: CreativeIdeaCreateInput) =>
+  api<CreativeIdeaItem>('/research/ideas', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+
+export const promoteResearchIdea = (ideaId: number) =>
+  api<ProductionProject>(`/research/ideas/${ideaId}/promote`, { method: 'POST' })
 
 export interface Autopilot12hStatus {
   enabled: boolean
