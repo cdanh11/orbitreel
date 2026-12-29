@@ -19,9 +19,11 @@ from app.ai.gemini import GeminiError, generate_structured
 from app.ai.scripter_prompts import HEALING_THEMES, _lang_bucket, _market_queries
 from app.ai.scripter_schemas import (
     HealingTheme,
-    _ChapterMarker,
     _CommentReplyPayload,
     _LongformStoryboardPayload,
+)
+from app.ai.scripter_schemas import (
+    _ChapterMarker as _ChapterMarker,
 )
 
 logger = logging.getLogger(__name__)
