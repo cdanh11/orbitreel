@@ -416,6 +416,24 @@ def _resolve_localized_copy(spec: dict[str, Any], template: str) -> tuple[str, d
     }
 
 
+def build_beat_narrations(
+    template: str,
+    language: str,
+    spec: dict[str, Any] | None = None,
+    proof: dict[str, Any] | None = None,
+) -> tuple[str, str]:
+    """Return (pre_reveal_text, reveal_text) strictly without pre-reveal spoilers."""
+    merged_spec = dict(spec or {})
+    merged_spec["language"] = language
+    lang, copy = _resolve_localized_copy(merged_spec, template)
+    sep = "。" if lang == "ja" else ". "
+    hook_clean = " ".join(str(copy["hook"]).splitlines()).strip()
+    choices_clean = " / ".join(str(c).strip() for c in copy["choices"][:3])
+    pre_reveal = f"{copy['title']}{sep}{hook_clean}{sep}{choices_clean}".strip()
+    reveal = f"{copy['answer_label']}{sep}{copy['explanation']}".strip()
+    return pre_reveal, reveal
+
+
 def render_p3_galton(
     spec: dict[str, Any],
     seed: int,
@@ -579,6 +597,7 @@ def render_p3_galton(
     sha256, actual_dur = _encode_frame_stream_to_mp4(
         _iter_frames(), video_path, width=width, height=height, fps=fps
     )
+    pre_narration, rev_narration = build_beat_narrations("p3_galton", lang, spec, {})
     proof = {
         "template": "p3_galton",
         "language": lang,
@@ -590,6 +609,9 @@ def render_p3_galton(
         "bins": bins,
         "center_bin_pct": center_pct,
         "theory_center_pct": theory_center_pct,
+        "t_sim_end_s": round(t_sim_end, 2),
+        "pre_reveal_narration": pre_narration,
+        "reveal_narration": rev_narration,
         "rendered_labels": rendered_labels,
         "pre_reveal_texts": sorted(pre_reveal_texts),
         "reveal_texts": sorted(reveal_texts),
@@ -782,6 +804,7 @@ def render_a1_binary_search(
     sha256, actual_dur = _encode_frame_stream_to_mp4(
         _iter_frames(), video_path, width=width, height=height, fps=fps
     )
+    pre_narration, rev_narration = build_beat_narrations("a1_binary_search", lang, spec, {})
     proof = {
         "template": "a1_binary_search",
         "language": lang,
@@ -792,6 +815,9 @@ def render_a1_binary_search(
         "binary_steps": binary_steps,
         "linear_steps": linear_steps,
         "trace": trace,
+        "t_sim_end_s": round(t_sim_end, 2),
+        "pre_reveal_narration": pre_narration,
+        "reveal_narration": rev_narration,
         "rendered_labels": rendered_labels,
         "pre_reveal_texts": sorted(pre_reveal_texts),
         "reveal_texts": sorted(reveal_texts),
@@ -1005,6 +1031,7 @@ def render_v1_brachistochrone(
     sha256, actual_dur = _encode_frame_stream_to_mp4(
         _iter_frames(), video_path, width=width, height=height, fps=fps
     )
+    pre_narration, rev_narration = build_beat_narrations("v1_brachistochrone", lang, spec, {})
     proof = {
         "template": "v1_brachistochrone",
         "language": lang,
@@ -1014,6 +1041,9 @@ def render_v1_brachistochrone(
         "g": g,
         "cycloid_time_s": cycloid_time_s,
         "straight_time_s": straight_time_s,
+        "t_sim_end_s": round(t_sim_end, 2),
+        "pre_reveal_narration": pre_narration,
+        "reveal_narration": rev_narration,
         "rendered_labels": rendered_labels,
         "pre_reveal_texts": sorted(pre_reveal_texts),
         "reveal_texts": sorted(reveal_texts),
