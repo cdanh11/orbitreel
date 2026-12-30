@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, api } from './api'
+import { ApiError, api, downloadProjectExportBundle, setOrbitReelApiKey } from './api'
+import apiSource from './api.ts?raw'
 
 function stubFetch(response: { ok: boolean; status: number; body: unknown }) {
   const fetchMock = vi.fn(async () => ({
@@ -51,5 +52,38 @@ describe('api', () => {
     expect(error).toBeInstanceOf(ApiError)
     expect((error as ApiError).status).toBe(404)
     expect((error as ApiError).message).toBe('Không tìm thấy kênh')
+  })
+
+  it('downloadProjectExportBundle gắn X-API-Key khi export bundle', async () => {
+    setOrbitReelApiKey('bundle-secret-456')
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-disposition': 'attachment; filename="bundle.zip"' }),
+      blob: async () => new Blob(['zipdata']),
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('URL', {
+      createObjectURL: vi.fn(() => 'blob:mock'),
+      revokeObjectURL: vi.fn(),
+    })
+
+    const filename = await downloadProjectExportBundle(42)
+    expect(filename).toBe('bundle.zip')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const callArgs = fetchMock.mock.calls[0] as unknown[]
+    const callInit = callArgs[1] as RequestInit
+    expect(new Headers(callInit?.headers).get('X-API-Key')).toBe('bundle-secret-456')
+  })
+
+  it('mọi lời gọi fetch() trong api.ts đều đi qua withApiKeyHeaders', () => {
+    const fetchLines = apiSource
+      .split('\n')
+      .map((line: string, idx: number) => ({ line: line.trim(), num: idx + 1 }))
+      .filter((item: { line: string; num: number }) => item.line.includes('fetch('))
+    expect(fetchLines.length).toBeGreaterThanOrEqual(2)
+    for (const item of fetchLines) {
+      expect(item.line).toContain('withApiKeyHeaders(')
+    }
   })
 })
