@@ -101,7 +101,7 @@ class TopicEditorialVerdict(BaseModel):
     suggested_markets: list[Literal["US", "JP", "VN"]] = Field(
         default_factory=lambda: ["US", "JP", "VN"]
     )
-    decision: Literal["passed", "rejected"]
+    decision: Literal["passed", "needs_review", "rejected"]
     reasoning: str
 
 
@@ -109,7 +109,7 @@ class ScriptComplianceVerdict(BaseModel):
     safety_score: int = Field(ge=0, le=100)
     quality_score: int = Field(ge=0, le=100)
     policy_flags: list[str] = Field(default_factory=list)
-    decision: Literal["passed", "needs_revision", "rejected"]
+    decision: Literal["passed", "needs_revision", "needs_review", "rejected"]
     reasoning: str
     revision_notes: str = ""
 
@@ -144,23 +144,18 @@ def _offline_topic_verdict(
     region: str,
     niche: str,
 ) -> TopicEditorialVerdict:
-    combined = f"{title} {summary} {niche}".lower()
-    rpm_hits = sum(1 for kw in _HIGH_RPM_KEYWORDS if kw in combined)
-    region_bonus = 10 if region.upper() in {"US", "JP"} else 0
-    topic_score = min(92, 68 + (6 if summary.strip() else 0) + min(18, rpm_hits * 5))
-    rpm_score = min(95, 62 + region_bonus + min(22, rpm_hits * 6))
     markets: list[Literal["US", "JP", "VN"]] = (
         ["US", "JP", "VN"] if region.upper() != "VN" else ["VN", "US", "JP"]
     )
     return TopicEditorialVerdict(
-        topic_score=topic_score,
-        rpm_score=rpm_score,
-        safety_score=95,
-        policy_flags=[],
+        topic_score=0,
+        rpm_score=0,
+        safety_score=0,
+        policy_flags=["ai_audit_unavailable"],
         suggested_markets=markets,
-        decision="passed",
+        decision="needs_review",
         reasoning=(
-            "Chủ đề sạch, không vi phạm chính sách YouTube/TikTok; phù hợp sản xuất đa thị trường."
+            "AI kiểm duyệt không khả dụng — không tự chấm điểm, chuyển sang chờ người duyệt."
         ),
     )
 
@@ -291,6 +286,11 @@ def audit_script_compliance(
                 verdict.decision = "needs_revision"
             if not verdict.revision_notes:
                 verdict.revision_notes = f"Trùng lặp chủ đề gần đây: {repetitive_match}"
+        if getattr(storyboard, "is_fallback", False):
+            if "fallback_script" not in verdict.policy_flags:
+                verdict.policy_flags.append("fallback_script")
+            if verdict.decision == "passed":
+                verdict.decision = "needs_review"
         if verdict.safety_score < 50:
             verdict.decision = "rejected"
         return verdict
@@ -300,36 +300,32 @@ def audit_script_compliance(
             extra={"error": str(exc)[:200]},
         )
 
+    flags: list[str] = ["ai_audit_unavailable"]
     if repetitive_match:
-        return ScriptComplianceVerdict(
-            safety_score=88,
-            quality_score=58,
-            policy_flags=["repetitive_topic"],
-            decision="needs_revision",
-            reasoning=f"Tiêu đề quá giống video gần đây ('{repetitive_match}').",
-            revision_notes="Đổi góc tiếp cận hoặc tiêu đề để tránh lỗi nội dung lặp lại.",
-        )
-
+        flags.append("repetitive_topic")
     non_empty_scenes = sum(
         1 for s in storyboard.scenes if (s.narration_text.strip() or s.on_screen_text.strip())
     )
     if non_empty_scenes < 2:
-        return ScriptComplianceVerdict(
-            safety_score=90,
-            quality_score=55,
-            policy_flags=["thin_content"],
-            decision="needs_revision",
-            reasoning="Kịch bản quá mỏng, cần ít nhất 2 cảnh có nội dung rõ ràng.",
-            revision_notes="Bổ sung lời thoại hoặc chữ hiển thị cho các cảnh.",
-        )
+        flags.append("thin_content")
+    if getattr(storyboard, "is_fallback", False):
+        flags.append("fallback_script")
 
     return ScriptComplianceVerdict(
-        safety_score=96,
-        quality_score=88,
-        policy_flags=[],
-        decision="passed",
-        reasoning="Kịch bản đạt chuẩn an toàn thương hiệu, mạch nội dung rõ ràng.",
-        revision_notes="",
+        safety_score=0,
+        quality_score=0,
+        policy_flags=flags,
+        decision="needs_revision" if repetitive_match else "needs_review",
+        reasoning=(
+            f"Tiêu đề quá giống video gần đây ('{repetitive_match}')."
+            if repetitive_match
+            else "AI kiểm duyệt không khả dụng — không tự chấm điểm, chuyển sang chờ người duyệt."
+        ),
+        revision_notes=(
+            "Đổi góc tiếp cận hoặc tiêu đề để tránh lỗi nội dung lặp lại."
+            if repetitive_match
+            else "Cần người duyệt kiểm tra thủ công trước khi xuất bản."
+        ),
     )
 
 
