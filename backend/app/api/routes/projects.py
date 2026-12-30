@@ -832,19 +832,24 @@ def approve_project(
             detail="Nội dung từ kịch bản fallback (AI offline) không được phép duyệt xuất bản",
         )
 
-    resolved_sha256: str | None = None
     output = session.get(Output, project.output_id) if project.output_id else None
-    if output is not None:
-        resolved_sha256 = (output.content_sha256 or "").strip() or None
-        if not resolved_sha256 and output.path and Path(output.path).is_file():
-            from app.publishers.youtube import _compute_file_sha256
+    if output is None:
+        raise HTTPException(status_code=422, detail="Dự án chưa có Output thành phẩm để duyệt")
 
-            resolved_sha256 = _compute_file_sha256(Path(output.path))
-            output.content_sha256 = resolved_sha256
-        if output.status == OutputStatus.DRAFT.value:
-            output.status = OutputStatus.PICKED.value
-        if project.social_package:
-            output.social_package = project.social_package
+    from app.services.studio_publish import (
+        FallbackContentPublishError,
+        verify_output_file_sha256,
+    )
+
+    try:
+        resolved_sha256 = verify_output_file_sha256(output)
+    except FallbackContentPublishError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    if output.status == OutputStatus.DRAFT.value:
+        output.status = OutputStatus.PICKED.value
+    if project.social_package:
+        output.social_package = project.social_package
 
     session.add(
         EditorialAudit(
