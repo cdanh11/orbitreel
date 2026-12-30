@@ -136,35 +136,71 @@ def build_experiment_worker(
         existing_pid = meta.get("project_id")
         proj = session.get(ProductionProject, int(existing_pid)) if existing_pid else None
         if proj is None:
-            spec = dict(idea.simulation_spec_json or {})
+            ch = session.get(Channel, job.channel_id)
+            is_jp = bool(
+                ch
+                and (
+                    (ch.language or "").lower().startswith("ja")
+                    or (ch.market_region or "").upper() == "JP"
+                )
+            )
+            lang = "ja" if is_jp else "en"
+            raw_spec = dict(idea.simulation_spec_json or {})
+            loc_title = str(
+                (raw_spec.get("title_jp") if is_jp else raw_spec.get("title_us")) or idea.title
+            ).strip()
+            loc_hook = str(
+                (raw_spec.get("hook_jp") if is_jp else raw_spec.get("hook_us"))
+                or idea.hook_question
+            ).strip()
+            loc_choices = list(
+                (raw_spec.get("choices_ja") if is_jp else raw_spec.get("choices_en"))
+                or raw_spec.get("choices")
+                or []
+            )
+            loc_explanation = str(
+                (raw_spec.get("explanation_ja") if is_jp else raw_spec.get("explanation_en"))
+                or idea.hypothesis
+            ).strip()
+            spec = {
+                **raw_spec,
+                "language": lang,
+                "title": loc_title,
+                "hook": loc_hook,
+                "choices": loc_choices,
+                "explanation": loc_explanation,
+            }
             check_creative_duplicate(
                 session,
                 job.channel_id,
-                title=idea.title,
+                title=loc_title,
                 mode=str(spec.get("template") or ""),
                 raise_on_duplicate=True,
             )
+            hashtags = ["数学", "物理", "shorts"] if is_jp else ["math", "physics", "shorts"]
             proj = ProductionProject(
                 channel_id=job.channel_id,
-                title=idea.title[:200],
+                title=loc_title[:200],
                 pillar=idea.pillar,
+                language=lang,
                 status=ProjectStatus.SCRIPTING.value,
                 brief_json={
                     "idea_id": idea.id,
                     "seed": seed,
+                    "ja_reviewed": bool(raw_spec.get("ja_reviewed", False)),
                     "simulation_spec": spec,
                 },
                 script_json={
-                    "hook": idea.hook_question,
-                    "explanation": idea.hypothesis,
-                    "choices": list(spec.get("choices") or []),
-                    "answer": str(spec.get("answer") or ""),
+                    "hook": loc_hook,
+                    "explanation": loc_explanation,
+                    "choices": loc_choices,
+                    "answer": str(raw_spec.get("answer") or ""),
                 },
                 social_package={
                     "youtube": {
-                        "title": idea.title[:100],
-                        "caption": f"{idea.hook_question}\n\n{idea.hypothesis}".strip(),
-                        "hashtags": [idea.pillar, "shorts"],
+                        "title": loc_title[:100],
+                        "caption": f"{loc_hook}\n\n{loc_explanation}".strip(),
+                        "hashtags": hashtags,
                     }
                 },
             )
