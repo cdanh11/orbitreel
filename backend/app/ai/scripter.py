@@ -434,13 +434,15 @@ def generate_product_storyboard(
             "generate_product_storyboard falling back to deterministic offline storyboard",
             extra={"error": str(exc)},
         )
-        return _offline_product_storyboard(
+        fb = _offline_product_storyboard(
             analysis=analysis,
             brief_dict=brief_dict,
             language=language,
             target_duration_s=float(target_duration_s),
             num_input_images=safe_num_images,
         )
+        fb.is_fallback = True
+        return fb
 
 
 def _pick_healing_theme(avoid_themes: list[str] | None = None) -> HealingTheme:
@@ -575,11 +577,13 @@ def generate_random_healing_storyboard(
             "generate_random_healing_storyboard falling back to curated theme",
             extra={"theme": theme.id, "error": str(exc)},
         )
-        return _offline_healing_storyboard(
+        fb = _offline_healing_storyboard(
             theme=theme,
             language=language,
             duration_s=float(duration_s),
         )
+        fb.is_fallback = True
+        return fb
 
 
 def _offline_trend_storyboard(
@@ -794,12 +798,14 @@ def generate_trend_storyboard(
             "generate_trend_storyboard falling back to deterministic offline storyboard",
             extra={"error": str(exc)},
         )
-        return _offline_trend_storyboard(
+        fb = _offline_trend_storyboard(
             topic_title=topic_title,
             topic_summary=topic_summary,
             language=language,
             duration_s=float(duration_s),
         )
+        fb.is_fallback = True
+        return fb
 
 
 
@@ -1018,7 +1024,7 @@ def generate_localized_storyboard(
             "generate_localized_storyboard falling back to offline native script",
             extra={"market": region, "language": lang, "error": str(exc)[:200]},
         )
-        return _offline_localized_storyboard(
+        fb = _offline_localized_storyboard(
             master_topic=master_topic,
             topic_summary=topic_summary,
             market_region=region,
@@ -1028,6 +1034,8 @@ def generate_localized_storyboard(
             duration_s=float(duration_s),
             monetization_cta=monetization_cta,
         )
+        fb.is_fallback = True
+        return fb
 
 
 def _offline_longform_storyboard(
@@ -1426,7 +1434,7 @@ def generate_longform_storyboard(
             "generate_longform_storyboard falling back to deterministic 14-scene blueprint",
             extra={"market": region, "language": lang, "error": str(exc)[:200]},
         )
-        return _offline_longform_storyboard(
+        fb, chapters = _offline_longform_storyboard(
             topic_title=topic_title,
             topic_summary=topic_summary,
             market_region=region,
@@ -1435,6 +1443,8 @@ def generate_longform_storyboard(
             duration_s=float(duration_s),
             monetization_cta=monetization_cta,
         )
+        fb.is_fallback = True
+        return fb, chapters
 
 
 def _offline_comment_reply(comment_text: str, video_title: str, language: str) -> str:
