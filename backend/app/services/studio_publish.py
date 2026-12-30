@@ -363,6 +363,21 @@ def publish_project_output_idempotent(
 
     session.commit()
     session.refresh(rec)
+
+    if rec.status in ("scheduled", "published") and not dry_run:
+        from app.services.research_brain import record_creative_fingerprint
+
+        record_creative_fingerprint(
+            session,
+            channel_id=channel.id,
+            project_id=project.id,
+            output_id=output.id,
+            title=title,
+            pillar=getattr(project, "pillar", "general") or "general",
+            seed=getattr(output, "seed", None),
+            content_sha256=resolved_sha256,
+        )
+
     return rec
 
 
