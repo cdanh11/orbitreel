@@ -34,10 +34,6 @@ def test_experiment_cli_help() -> None:
 def test_experiment_cli_seed_enqueue_run_from_empty_db_to_ui_media(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Keep preview render fast in test while still exercising full CLI -> DB -> UI /media path
-    orig_render = experiment_cli.render_experiment_video if hasattr(experiment_cli, "render_experiment_video") else None
-    _ = orig_render
-
     monkeypatch.setattr(experiment_cli, "SessionLocal", core_db.SessionLocal)
     monkeypatch.setattr(get_settings(), "api_auth_token", "s1-3-token")
 
