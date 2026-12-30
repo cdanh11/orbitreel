@@ -11,7 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.ai.base import SceneDraft
-from app.models import Channel, Output, ProductionProject, PublishRecord
+from app.models import Channel, EditorialAudit, Output, ProductionProject, PublishRecord
 from app.publishers.youtube import (
     _compute_file_sha256,
     is_channel_connected,
@@ -123,6 +123,37 @@ def inject_monetization_into_social(
     return pkg_copy
 
 
+def _assert_project_publishable(session: Session, project: ProductionProject) -> None:
+    """Fail-closed publish gate: block fallback, needs_review, needs_revision, and rejected."""
+    is_fallback = bool(
+        (getattr(project, "brief_json", None) or {}).get("is_fallback")
+        or (getattr(project, "social_package", None) or {}).get("is_fallback")
+        or (getattr(project, "script_json", None) or {}).get("is_fallback")
+    )
+    if is_fallback:
+        raise FallbackContentPublishError(
+            "Nội dung từ kịch bản fallback (AI offline) không được phép xuất bản"
+        )
+
+    blocked_decisions = {"needs_review", "needs_admin_review", "needs_revision", "rejected"}
+    qa_decision = str((getattr(project, "qa_report", None) or {}).get("editorial_decision") or "")
+    if qa_decision in blocked_decisions:
+        raise FallbackContentPublishError(
+            f"Dự án đang ở trạng thái kiểm duyệt '{qa_decision}', không được phép xuất bản"
+        )
+
+    latest_audit = session.scalar(
+        select(EditorialAudit)
+        .where(EditorialAudit.project_id == project.id)
+        .order_by(EditorialAudit.id.desc())
+        .limit(1)
+    )
+    if latest_audit is not None and str(latest_audit.decision or "") in blocked_decisions:
+        raise FallbackContentPublishError(
+            f"EditorialAudit mới nhất có quyết định '{latest_audit.decision}', không được phép xuất bản"
+        )
+
+
 def publish_project_output_idempotent(
     session: Session,
     *,
@@ -137,14 +168,7 @@ def publish_project_output_idempotent(
     dry_run: bool = False,
 ) -> PublishRecord:
     """Persist PublishRecord BEFORE YouTube insert and enforce content_sha256 idempotency."""
-    is_fallback = bool(
-        (getattr(project, "brief_json", None) or {}).get("is_fallback")
-        or (getattr(project, "social_package", None) or {}).get("is_fallback")
-    )
-    if is_fallback:
-        raise FallbackContentPublishError(
-            "Nội dung từ kịch bản fallback (AI offline) không được phép xuất bản"
-        )
+    _assert_project_publishable(session, project)
 
     video_path = Path(str(getattr(output, "path", "") or ""))
     resolved_sha256 = (getattr(output, "content_sha256", None) or "").strip() or (
