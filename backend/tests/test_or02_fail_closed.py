@@ -15,6 +15,7 @@ from app.ai import scripter as scripter_mod
 from app.ai.base import SceneDraft, SocialPackage, SocialPlatformMeta, StoryboardResult
 from app.ai.gemini import GeminiError
 from app.ai.vision_critic import evaluate_visual_asset
+from app.core.config import get_settings
 from app.core.db import get_session
 from app.main import app
 from app.models import Base, Channel, Output, ProductionProject, ProjectStatus
@@ -148,9 +149,10 @@ def test_scripter_fallback_sets_is_fallback_and_publish_route_blocks_with_422(
         with SessionLocal() as s:
             yield s
 
+    monkeypatch.setattr(get_settings(), "api_auth_token", "test-api-key")
     app.dependency_overrides[get_session] = _override_session
     try:
-        client = TestClient(app)
+        client = TestClient(app, headers={"X-API-Key": "test-api-key"})
         resp = client.post(f"/api/youtube/publish/{proj_id}", json={"dry_run": False})
         assert resp.status_code == 422, resp.text
         assert insert_calls["count"] == 0
