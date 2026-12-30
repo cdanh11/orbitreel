@@ -654,7 +654,7 @@ def _process_ai_visual_story_project(
     project.title = yt_title[:200]
     project.social_package = social_pkg
 
-    vision_scores = [int(r.get("vision_score", 90)) for r in (render_res.scenes_report or [])]
+    vision_scores = [int(r.get("vision_score", 0)) for r in (render_res.scenes_report or [])]
     project.audience_analysis = {
         "archetype": blueprint.archetype,
         "topic": blueprint.topic,
@@ -702,7 +702,7 @@ def _process_ai_visual_story_project(
                 asset_license=str(
                     rep.get("asset_license") or "Original Procedural (OrbitReel Storyboard)"
                 ),
-                asset_attribution=f"Vision {rep.get('vision_score', 90)}/100",
+                asset_attribution=f"Vision {rep.get('vision_score', 0)}/100",
                 motion_effect=sc.motion_effect,
                 sfx_cue=sc.foley_cue,
                 duration_s=float(rep.get("duration_s") or sc.duration_s),
@@ -711,14 +711,19 @@ def _process_ai_visual_story_project(
     session.commit()
     session.refresh(project, ["scenes"])
 
+    avg_vision = float(render_res.avg_vision_score or 0.0)
     compliance = ScriptComplianceVerdict(
-        safety_score=100,
-        quality_score=max(85, int(render_res.avg_vision_score)),
-        policy_flags=[],
-        decision="passed",
+        safety_score=0,
+        quality_score=int(avg_vision),
+        policy_flags=(
+            ["vision_critic_unavailable"]
+            if avg_vision <= 0.0
+            else ["editorial_audit_pending"]
+        ),
+        decision="needs_review",
         reasoning=(
-            f"AI Visual Story ({blueprint.archetype}) qua Vision Critic "
-            f"({render_res.avg_vision_score:.1f}/100)."
+            f"AI Visual Story ({blueprint.archetype}) chưa qua EditorialAudit độc lập "
+            f"(vision={avg_vision:.1f}/100), chuyển chờ người duyệt."
         ),
     )
     return _finalize_project_output(
