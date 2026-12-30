@@ -307,7 +307,7 @@ def test_distribution_api_endpoints(client, session, create_channel, tmp_path, m
         json={"title": "Unauth", "content_kind": "3d_film", "channel_id": ch["id"]},
     )
     assert unauth_resp.status_code == 401
-    monkeypatch.setattr(get_settings(), "api_auth_token", "")
+    monkeypatch.setattr(get_settings(), "api_auth_token", "test-api-key")
 
     pkg_resp = client.post(
         "/api/distribution/package",
