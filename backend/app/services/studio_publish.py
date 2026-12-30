@@ -123,8 +123,12 @@ def inject_monetization_into_social(
     return pkg_copy
 
 
-def _assert_project_publishable(session: Session, project: ProductionProject) -> None:
-    """Fail-closed publish gate: block fallback, needs_review, needs_revision, and rejected."""
+def _assert_project_publishable(
+    session: Session,
+    project: ProductionProject,
+    resolved_sha256: str | None,
+) -> None:
+    """Fail-closed publish gate: require valid passed/human_approved audit matching hash."""
     is_fallback = bool(
         (getattr(project, "brief_json", None) or {}).get("is_fallback")
         or (getattr(project, "social_package", None) or {}).get("is_fallback")
@@ -135,9 +139,9 @@ def _assert_project_publishable(session: Session, project: ProductionProject) ->
             "Nội dung từ kịch bản fallback (AI offline) không được phép xuất bản"
         )
 
-    blocked_decisions = {"needs_review", "needs_admin_review", "needs_revision", "rejected"}
+    allowed_decisions = {"passed", "human_approved"}
     qa_decision = str((getattr(project, "qa_report", None) or {}).get("editorial_decision") or "")
-    if qa_decision in blocked_decisions:
+    if qa_decision and qa_decision not in allowed_decisions:
         raise FallbackContentPublishError(
             f"Dự án đang ở trạng thái kiểm duyệt '{qa_decision}', không được phép xuất bản"
         )
@@ -148,11 +152,24 @@ def _assert_project_publishable(session: Session, project: ProductionProject) ->
         .order_by(EditorialAudit.id.desc())
         .limit(1)
     )
-    if latest_audit is not None and str(latest_audit.decision or "") in blocked_decisions:
+    if latest_audit is None:
         raise FallbackContentPublishError(
-            f"EditorialAudit mới nhất có quyết định '{latest_audit.decision}', "
+            "Dự án chưa có EditorialAudit hợp lệ, không được phép xuất bản"
+        )
+
+    decision = str(latest_audit.decision or "")
+    if decision not in allowed_decisions:
+        raise FallbackContentPublishError(
+            f"EditorialAudit mới nhất có quyết định '{decision}', "
             "không được phép xuất bản"
         )
+
+    if decision == "human_approved":
+        audit_sha = (getattr(latest_audit, "content_sha256", None) or "").strip()
+        if not resolved_sha256 or not audit_sha or audit_sha != resolved_sha256:
+            raise FallbackContentPublishError(
+                "Quyết định human_approved không khớp content_sha256 của output hiện tại"
+            )
 
 
 def publish_project_output_idempotent(
@@ -169,14 +186,14 @@ def publish_project_output_idempotent(
     dry_run: bool = False,
 ) -> PublishRecord:
     """Persist PublishRecord BEFORE YouTube insert and enforce content_sha256 idempotency."""
-    _assert_project_publishable(session, project)
-
     video_path = Path(str(getattr(output, "path", "") or ""))
     resolved_sha256 = (getattr(output, "content_sha256", None) or "").strip() or (
         _compute_file_sha256(video_path) if video_path.is_file() else None
     )
     if resolved_sha256 and not getattr(output, "content_sha256", None):
         output.content_sha256 = resolved_sha256
+
+    _assert_project_publishable(session, project, resolved_sha256)
 
     resolved_synthetic = bool(
         getattr(project, "contains_synthetic_media", False)
