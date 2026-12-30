@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app import main
+from app.core.config import get_settings
 from app.core.db import get_session
 from app.main import create_app
 from app.models import Base
@@ -56,9 +57,10 @@ def session(engine: Engine) -> Iterator[Session]:
 def client(session: Session, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
     monkeypatch.setattr(main, "start_scheduler", lambda: None)
     monkeypatch.setattr(main, "stop_scheduler", lambda: None)
+    monkeypatch.setattr(get_settings(), "api_auth_token", "test-api-key")
     app = create_app()
     app.dependency_overrides[get_session] = lambda: session
-    with TestClient(app) as instance:
+    with TestClient(app, headers={"X-API-Key": "test-api-key"}) as instance:
         yield instance
     app.dependency_overrides.clear()
 
