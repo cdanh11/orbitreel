@@ -1,0 +1,413 @@
+{
+  "version": "2026-12-30",
+  "status_default": "idea",
+  "ideas": [
+    {
+      "code": "P1",
+      "pillar": "probability_visual",
+      "title_vi": "Monty Hall: đổi cửa hay giữ?",
+      "title_us": "Stay or switch? Most people get it wrong",
+      "hook_us": "Three doors. One prize. The host just opened a goat.",
+      "title_jp": "モンティ・ホール：変える？変えない？",
+      "hook_jp": "3つの扉、当たりは1つ。司会者がハズレを開けた。あなたは？",
+      "choices": ["A. Stay", "B. Switch", "C. Same"],
+      "answer": "B",
+      "simulation_spec": {"template": "p1_monty_hall", "trials": 10000},
+      "explanation": "Lần chọn đầu chỉ đúng 1/3; đổi thắng đúng khi lần đầu sai",
+      "sources": [
+        "https://mathworld.wolfram.com/MontyHallProblem.html",
+        "https://encyclopediaofmath.org/wiki/Monty_Hall_problem"
+      ]
+    },
+    {
+      "code": "P2",
+      "pillar": "probability_visual",
+      "title_vi": "Bao nhiêu người thì 50% trùng sinh nhật?",
+      "title_us": "How many people until two share a birthday?",
+      "hook_us": "You need far fewer than you think.",
+      "title_jp": "何人いれば誕生日がかぶる確率が50％？",
+      "hook_jp": "365日もあるのに、意外な人数。",
+      "choices": ["A. 23", "B. 100", "C. 183"],
+      "answer": "A",
+      "simulation_spec": {"template": "p2_birthday", "rooms": 5000, "n": 23},
+      "explanation": "Số CẶP tăng nhanh: 23 người có 253 cặp",
+      "sources": [
+        "https://mathworld.wolfram.com/BirthdayProblem.html",
+        "https://www.stat.berkeley.edu/~aldous/150/Lectures/coincidence_chapter.pdf"
+      ]
+    },
+    {
+      "code": "P3",
+      "pillar": "probability_visual",
+      "title_vi": "Bảng Galton: bi rơi vào đâu nhiều nhất?",
+      "title_us": "Where will 5,000 balls land?",
+      "hook_us": "Every bounce is a coin flip. The pile is not random.",
+      "title_jp": "5000個の玉はどこに集まる？",
+      "hook_jp": "左右はランダム。なのに形は決まる。",
+      "choices": ["A. Evenly", "B. Center", "C. Edges"],
+      "answer": "B",
+      "simulation_spec": {"template": "p3_galton", "rows": 12, "balls": 5000},
+      "explanation": "Có nhiều đường đi tới giữa hơn (tổ hợp)",
+      "sources": [
+        "https://mathworld.wolfram.com/GaltonBoard.html",
+        "https://en.wikipedia.org/wiki/Galton_box"
+      ]
+    },
+    {
+      "code": "P4",
+      "pillar": "probability_visual",
+      "title_vi": "HHH đấu THH: chuỗi đồng xu nào ra trước?",
+      "title_us": "HHH vs THH: which appears first?",
+      "hook_us": "Both are 1 in 8. So it's fair... right?",
+      "title_jp": "HHHとTHH、先に出るのはどっち？",
+      "hook_jp": "どちらも確率は8分の1。なら互角？",
+      "choices": ["A. HHH", "B. THH", "C. 50-50"],
+      "answer": "B",
+      "simulation_spec": {"template": "p4_penney", "races": 1000},
+      "explanation": "HHH chỉ đi trước khi ba lần đầu đều H",
+      "sources": [
+        "https://mathworld.wolfram.com/PenneysGame.html",
+        "https://theory.stanford.edu/~blynn/pr/penney.html"
+      ]
+    },
+    {
+      "code": "P5",
+      "pillar": "probability_visual",
+      "title_vi": "Tung bao nhiêu lần để ra đủ 6 mặt?",
+      "title_us": "How many rolls to see all six faces?",
+      "hook_us": "The last face takes forever.",
+      "title_jp": "サイコロの目を全部そろえるには何回？",
+      "hook_jp": "最後の1つが出ない。",
+      "choices": ["A. 6", "B. ~15", "C. ~36"],
+      "answer": "B",
+      "simulation_spec": {"template": "p5_coupon", "trials": 10000, "faces": 6},
+      "explanation": "Món cuối có xác suất thấp nhất, chờ lâu nhất",
+      "sources": [
+        "https://mathworld.wolfram.com/CouponCollectorsProblem.html",
+        "https://blogs.sas.com/content/iml/?p=55751"
+      ]
+    },
+    {
+      "code": "P6",
+      "pillar": "probability_visual",
+      "title_vi": "100 hộp: mọi người cùng tìm ra số của mình",
+      "title_us": "100 boxes: can all 100 players win?",
+      "hook_us": "Random picking: basically zero. One trick: 31%.",
+      "title_jp": "100個の箱、全員が自分の番号を見つけられる？",
+      "hook_jp": "ランダムならほぼ0％。ある方法なら31％。",
+      "choices": ["A. ~0%", "B. ~31%", "C. ~50%"],
+      "answer": "B",
+      "simulation_spec": {"template": "p6_100_boxes", "boxes": 100, "max_open": 50},
+      "explanation": "Thắng khi không có vòng nào dài hơn 50",
+      "sources": [
+        "https://en.wikipedia.org/wiki/100_prisoners_problem",
+        "https://arxiv.org/pdf/2409.09064"
+      ]
+    },
+    {
+      "code": "P7",
+      "pillar": "probability_visual",
+      "title_vi": "Chọn người giỏi nhất: bỏ qua bao nhiêu rồi mới chọn?",
+      "title_us": "When should you stop looking?",
+      "hook_us": "Interview 100. No going back.",
+      "title_jp": "一番いい選択をするには、最初の何人を見送る？",
+      "hook_jp": "100人、戻れない。いつ決める？",
+      "choices": ["A. 10", "B. 37", "C. 50"],
+      "answer": "B",
+      "simulation_spec": {"template": "p7_secretary", "n": 100},
+      "explanation": "Quy tắc 1/e",
+      "sources": [
+        "https://arxiv.org/pdf/2306.08340",
+        "https://arxiv.org/pdf/1911.07352"
+      ]
+    },
+    {
+      "code": "P8",
+      "pillar": "probability_visual",
+      "title_vi": "Đi ngẫu nhiên có quay về điểm đầu? 1D, 2D, 3D",
+      "title_us": "Will a random walker get home?",
+      "hook_us": "On a street: yes. In space: maybe never.",
+      "title_jp": "ランダムに歩いて家に帰れる？",
+      "hook_jp": "地上と空では運命が違う。",
+      "choices": ["A. Always", "B. 1D/2D yes; 3D maybe not", "C. Never"],
+      "answer": "B",
+      "simulation_spec": {"template": "p8_polya_walk", "walkers": 300, "steps": 1000},
+      "explanation": "Định lý Pólya; phải phân biệt 'vô hạn' với mô phỏng hữu hạn",
+      "sources": [
+        "https://mathworld.wolfram.com/PolyasRandomWalkConstants.html",
+        "https://archive.lib.msu.edu/crcmath/math/math/p/p447.htm"
+      ]
+    },
+    {
+      "code": "A1",
+      "pillar": "algorithm_race",
+      "title_vi": "Tìm 1 số trong 1 triệu: mấy lần?",
+      "title_us": "Find 1 number in 1,000,000. How many guesses?",
+      "hook_us": "Higher or lower. That's all you get.",
+      "title_jp": "100万個から1つ探すのに何回？",
+      "hook_jp": "「大きい」か「小さい」だけ。",
+      "choices": ["A. 20", "B. 1,000", "C. 500,000"],
+      "answer": "A",
+      "simulation_spec": {"template": "a1_binary_search", "n": 1000000},
+      "explanation": "Mỗi lần loại một nửa",
+      "sources": [
+        "https://en.wikipedia.org/wiki/Bsearch",
+        "https://www.cs.cmu.edu/~15110-f20/slides/week6-1-search.pdf"
+      ]
+    },
+    {
+      "code": "A2",
+      "pillar": "algorithm_race",
+      "title_vi": "Mảng gần sắp xếp: Quicksort có thua?",
+      "title_us": "The 'fast' sort just lost",
+      "hook_us": "Almost sorted data changes everything.",
+      "title_jp": "速いはずのクイックソートが負ける？",
+      "hook_jp": "ほぼ整列済みのデータで逆転。",
+      "choices": ["A. Quicksort", "B. Insertion sort", "C. Tie"],
+      "answer": "B",
+      "simulation_spec": {"template": "algorithm_race", "n": 100},
+      "explanation": "Pivot cuối trên dữ liệu gần sắp xếp rơi vào trường hợp xấu nhất",
+      "sources": [
+        "https://www.cs.princeton.edu/courses/archive/fall13/cos226/lectures/23Quicksort.pdf",
+        "https://ics.uci.edu/~kazuhak/notes/ics-46/topic-sorting/en-US/"
+      ]
+    },
+    {
+      "code": "A3",
+      "pillar": "algorithm_race",
+      "title_vi": "Dijkstra và A*: ai tìm đường nhanh hơn?",
+      "title_us": "Same shortest path, half the work?",
+      "hook_us": "One searches everywhere. One has a hunch.",
+      "title_jp": "ダイクストラ vs A*、どちらが速く見つける？",
+      "hook_jp": "片方は全方位、片方は「勘」を使う。",
+      "choices": ["A. Dijkstra", "B. A*", "C. Same"],
+      "answer": "B",
+      "simulation_spec": {"template": "a3_astar_vs_dijkstra"},
+      "explanation": "Heuristic định hướng tìm kiếm; số ô lấy từ mô phỏng",
+      "sources": [
+        "https://redblobgames.com/pathfinding/a-star/introduction.html",
+        "https://theory.stanford.edu/~amitp/GameProgramming/AStarComparison.html"
+      ]
+    },
+    {
+      "code": "A4",
+      "pillar": "algorithm_race",
+      "title_vi": "Ít bước nhất có phải nhanh nhất?",
+      "title_us": "Shortest path is NOT the fastest",
+      "hook_us": "Straight through the mud, or around it?",
+      "title_jp": "最短の道が最速とは限らない",
+      "hook_jp": "泥を突っ切る？遠回りする？",
+      "choices": ["A. Straight", "B. Around", "C. Depends"],
+      "answer": "C",
+      "simulation_spec": {"template": "a4_bfs_vs_dijkstra_mud"},
+      "explanation": "BFS coi mọi ô như nhau",
+      "sources": [
+        "https://redblobgames.com/pathfinding/a-star/introduction.html",
+        "https://web.stanford.edu/class/archive/cs/cs106b/cs106b.1262/lectures/27-dijkstra/"
+      ]
+    },
+    {
+      "code": "A5",
+      "pillar": "algorithm_race",
+      "title_vi": "Tháp Hà Nội 64 đĩa mất bao lâu?",
+      "title_us": "One move per second. When do you finish?",
+      "hook_us": "64 disks. Sounds easy.",
+      "title_jp": "ハノイの塔64枚、いつ終わる？",
+      "hook_jp": "1秒に1手。簡単そうでしょ？",
+      "choices": ["A. Hours", "B. Thousands of years", "C. Hundreds of billions of years"],
+      "answer": "C",
+      "simulation_spec": {"template": "a5_hanoi", "disks": 64},
+      "explanation": "Mỗi đĩa thêm gấp đôi số bước",
+      "sources": [
+        "https://en.wikipedia.org/wiki/Tower_of_Hanoi",
+        "https://sites.science.oregonstate.edu/math_reu/proceedings/REU_Proceedings/Proceedings2010/2010MerrillVan.pdf"
+      ]
+    },
+    {
+      "code": "A6",
+      "pillar": "algorithm_race",
+      "title_vi": "Collatz: số 27 đi xa thế nào?",
+      "title_us": "Start at 27. Watch what happens",
+      "hook_us": "Halve it, or triple and add one.",
+      "title_jp": "27から始めると大変なことに",
+      "hook_jp": "偶数なら半分、奇数なら3倍して1足す。",
+      "choices": ["A. ~10 steps", "B. ~30 steps", "C. >100 steps"],
+      "answer": "C",
+      "simulation_spec": {"template": "a6_collatz", "start": 27},
+      "explanation": "Chưa ai chứng minh mọi số đều về 1",
+      "sources": [
+        "https://mathworld.wolfram.com/CollatzConjecture.html",
+        "https://www.wikipedia.org/wiki/Collatz_problem"
+      ]
+    },
+    {
+      "code": "A7",
+      "pillar": "algorithm_race",
+      "title_vi": "Vòng tròn 41 người, loại mỗi người thứ 3: chỗ nào trụ lại?",
+      "title_us": "41 players, every 3rd is out. Where do you stand?",
+      "hook_us": "Pick your seat before the game starts.",
+      "title_jp": "41人の輪、3人ごとに脱落。最後まで残る席は？",
+      "hook_jp": "始まる前に席を選んで。",
+      "choices": ["A. 1", "B. 31", "C. 41"],
+      "answer": "B",
+      "simulation_spec": {"template": "a7_josephus", "n": 41, "k": 3},
+      "explanation": "Công thức truy hồi Josephus",
+      "sources": [
+        "https://en.wikipedia.org/wiki/Josephus_problem",
+        "https://www.rose-hulman.edu/class/csse/csse473/201540/Slides/Day19-MiscDecreaseAndConquer-Nim.pdf"
+      ]
+    },
+    {
+      "code": "A8",
+      "pillar": "algorithm_race",
+      "title_vi": "8 quân hậu: có bao nhiêu cách?",
+      "title_us": "8 queens, no attacks. How many ways?",
+      "hook_us": "Watch the computer backtrack.",
+      "title_jp": "8人のクイーン、置き方は何通り？",
+      "hook_jp": "コンピュータが戻りながら探す。",
+      "choices": ["A. 1", "B. 12", "C. 92"],
+      "answer": "C",
+      "simulation_spec": {"template": "a8_nqueens", "n": 8},
+      "explanation": "Cắt nhánh sớm thay vì thử hết",
+      "sources": [
+        "https://en.wikipedia.org/wiki/N_queens",
+        "https://www.johndcook.com/blog/tag/chess/page/2"
+      ]
+    },
+    {
+      "code": "V1",
+      "pillar": "what_if_physics",
+      "title_vi": "Đường nào xuống nhanh nhất?",
+      "title_us": "The straight line loses",
+      "hook_us": "Three ramps. Same start, same finish.",
+      "title_jp": "一直線が一番遅い？",
+      "hook_jp": "スタートもゴールも同じ3本の坂。",
+      "choices": ["A. Straight", "B. Cycloid", "C. Equal"],
+      "answer": "B",
+      "simulation_spec": {"template": "v1_brachistochrone", "dx_m": 2.0, "dy_m": 1.0},
+      "explanation": "Dốc đầu lớn để lấy tốc độ sớm",
+      "sources": [
+        "https://mathworld.wolfram.com/BrachistochroneProblem.html",
+        "https://arxiv.org/pdf/math-ph/0611055"
+      ]
+    },
+    {
+      "code": "V2",
+      "pillar": "what_if_physics",
+      "title_vi": "Đếm va chạm ra số π",
+      "title_us": "Two blocks that calculate pi",
+      "hook_us": "Count the clicks. Recognize the number?",
+      "title_jp": "ぶつかる回数がπになる？",
+      "hook_jp": "カチカチを数えると…",
+      "choices": ["A. Random", "B. Digits of pi", "C. Mass ratio"],
+      "answer": "B",
+      "simulation_spec": {"template": "v2_galperin_pi", "mass_ratio": 100},
+      "explanation": "Quỹ đạo trong không gian vận tốc nằm trên đường tròn",
+      "sources": [
+        "https://mathworld.wolfram.com/GalperinsBilliards.html",
+        "https://arxiv.org/abs/1712.06698v2"
+      ]
+    },
+    {
+      "code": "V3",
+      "pillar": "what_if_physics",
+      "title_vi": "Thả rơi và bắn ngang: bi nào chạm đất trước?",
+      "title_us": "Drop vs shoot: which lands first?",
+      "hook_us": "One ball falls. One flies sideways.",
+      "title_jp": "落とす球と撃ち出す球、先に着くのは？",
+      "hook_jp": "同じ高さから同時に。",
+      "choices": ["A. Dropped", "B. Shot", "C. Same time"],
+      "answer": "C",
+      "simulation_spec": {"template": "v3_drop_vs_shoot"},
+      "explanation": "Chuyển động ngang và dọc độc lập",
+      "sources": [
+        "https://openstax.org/books/physics/pages/5-3-projectile-motion",
+        "https://animations.physics.unsw.edu.au/jw/projectiles.htm"
+      ]
+    },
+    {
+      "code": "V4",
+      "pillar": "what_if_physics",
+      "title_vi": "Búa và lông vũ trên Mặt Trăng",
+      "title_us": "Hammer vs feather: no air",
+      "hook_us": "It was actually tested on the Moon.",
+      "title_jp": "ハンマーと羽、月ではどっちが先？",
+      "hook_jp": "実際に月で試した。",
+      "choices": ["A. Hammer", "B. Feather", "C. Same time"],
+      "answer": "C",
+      "simulation_spec": {"template": "v4_moon_drop"},
+      "explanation": "Gia tốc không phụ thuộc khối lượng",
+      "sources": [
+        "https://nssdc.gsfc.nasa.gov/planetary/lunar/apollo_15_feather_drop.html",
+        "https://science.nasa.gov/?p=142482"
+      ]
+    },
+    {
+      "code": "V5",
+      "pillar": "what_if_physics",
+      "title_vi": "Ném xa nhất ở góc bao nhiêu khi đứng trên cao?",
+      "title_us": "45° is not always the best angle",
+      "hook_us": "Now stand on a 10 m tower.",
+      "title_jp": "45度が最適とは限らない",
+      "hook_jp": "高さ10mの塔から投げると？",
+      "choices": ["A. 30°", "B. 45°", "C. 60°"],
+      "answer": "A",
+      "simulation_spec": {"template": "v5_elevated_throw", "height_m": 10.0, "v_ms": 10.0},
+      "explanation": "Ở trên cao đã có sẵn thời gian bay nên ưu tiên vận tốc ngang",
+      "sources": [
+        "https://openstax.org/books/university-physics-volume-1/pages/4-3-projectile-motion",
+        "https://phys.libretexts.org/Courses/Martin_Luther_College/MLC_-_Physical_Science/02%3A_Motion/2.03%3A_Falling_Objects/2.3.01%3A_Projectile_Motion"
+      ]
+    },
+    {
+      "code": "V6",
+      "pillar": "what_if_physics",
+      "title_vi": "Sóng con lắc: khi nào chúng thẳng hàng lại?",
+      "title_us": "They fall apart, then line up again",
+      "hook_us": "15 pendulums. Count to 60.",
+      "title_jp": "バラバラの振り子がまた揃う",
+      "hook_jp": "15本の振り子、60秒後に注目。",
+      "choices": ["A. Never", "B. 60 seconds", "C. 10 minutes"],
+      "answer": "B",
+      "simulation_spec": {"template": "v6_pendulum_wave", "count": 15, "cycle_s": 60},
+      "explanation": "Chu kỳ khác nhau một chút, cùng ước chung 60 s",
+      "sources": [
+        "https://demonstrations.wolfram.com/PendulumWaves/"
+      ]
+    },
+    {
+      "code": "V7",
+      "pillar": "what_if_physics",
+      "title_vi": "Con lắc đôi: lệch 0,001° thì sao?",
+      "title_us": "A 0.001° difference. Watch.",
+      "hook_us": "Two pendulums that look identical.",
+      "title_jp": "0.001度の違いが運命を変える",
+      "hook_jp": "見た目は同じ2つの二重振り子。",
+      "choices": ["A. Always same", "B. Slightly off", "C. Completely different"],
+      "answer": "C",
+      "simulation_spec": {"template": "v7_double_pendulum", "delta_deg": 0.001},
+      "explanation": "Nhạy với điều kiện đầu; góc nhỏ thì không hỗn loạn",
+      "sources": [
+        "https://sciencedemonstrations.fas.harvard.edu/presentations/chaotic-pendulum",
+        "https://demonstrations.wolfram.com/DoublePendulum/"
+      ]
+    },
+    {
+      "code": "V8",
+      "pillar": "what_if_physics",
+      "title_vi": "Bàn bi-a elip: bắn từ tiêu điểm thì bi đi đâu?",
+      "title_us": "Every shot hits the same spot",
+      "hook_us": "Shoot in any direction you like.",
+      "title_jp": "どこに撃っても同じ点を通る",
+      "hook_jp": "好きな方向に撃ってみて。",
+      "choices": ["A. Random", "B. Other focus", "C. Back to start"],
+      "answer": "B",
+      "simulation_spec": {"template": "v8_elliptical_billiards", "balls": 100},
+      "explanation": "Tính chất phản xạ của elip",
+      "sources": [
+        "https://mathworld.wolfram.com/Billiards.html",
+        "https://pi.math.cornell.edu/~mec/Summer2009/Remus/lesson2.html"
+      ]
+    }
+  ]
+}
