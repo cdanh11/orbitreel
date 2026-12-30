@@ -133,8 +133,20 @@ def render_p3_galton(
         img = Image.new("RGB", (width, height), (10, 14, 24))
         draw = ImageDraw.Draw(img)
 
-        draw.text((width // 2, int(height * 0.10)), rendered_labels["title"], fill=(248, 250, 252), font=f_title, anchor="mm")
-        draw.text((width // 2, int(height * 0.16)), rendered_labels["balls"], fill=(56, 189, 248), font=f_sub, anchor="mm")
+        draw.text(
+            (width // 2, int(height * 0.10)),
+            rendered_labels["title"],
+            fill=(248, 250, 252),
+            font=f_title,
+            anchor="mm",
+        )
+        draw.text(
+            (width // 2, int(height * 0.16)),
+            rendered_labels["balls"],
+            fill=(56, 189, 248),
+            font=f_sub,
+            anchor="mm",
+        )
 
         # Draw histogram bars scaled by progress
         chart_x0 = int(width * 0.08)
@@ -157,7 +169,9 @@ def render_p3_galton(
         )
         frames.append(img)
 
-    sha256, actual_dur = _encode_frames_to_mp4(frames, video_path, width=width, height=height, fps=fps)
+    sha256, actual_dur = _encode_frames_to_mp4(
+        frames, video_path, width=width, height=height, fps=fps
+    )
     return {
         "duration_s": actual_dur,
         "content_sha256": sha256,
@@ -228,8 +242,20 @@ def render_a1_binary_search(
         img = Image.new("RGB", (width, height), (11, 15, 25))
         draw = ImageDraw.Draw(img)
 
-        draw.text((width // 2, int(height * 0.10)), rendered_labels["title"], fill=(248, 250, 252), font=f_title, anchor="mm")
-        draw.text((width // 2, int(height * 0.16)), f"Target #{target:,}", fill=(56, 189, 248), font=f_sub, anchor="mm")
+        draw.text(
+            (width // 2, int(height * 0.10)),
+            rendered_labels["title"],
+            fill=(248, 250, 252),
+            font=f_title,
+            anchor="mm",
+        )
+        draw.text(
+            (width // 2, int(height * 0.16)),
+            f"Target #{target:,}",
+            fill=(56, 189, 248),
+            font=f_sub,
+            anchor="mm",
+        )
 
         bar_x0, bar_x1 = int(width * 0.08), int(width * 0.92)
         bar_y0, bar_y1 = int(height * 0.42), int(height * 0.48)
@@ -254,7 +280,9 @@ def render_a1_binary_search(
         )
         frames.append(img)
 
-    sha256, actual_dur = _encode_frames_to_mp4(frames, video_path, width=width, height=height, fps=fps)
+    sha256, actual_dur = _encode_frames_to_mp4(
+        frames, video_path, width=width, height=height, fps=fps
+    )
     return {
         "duration_s": actual_dur,
         "content_sha256": sha256,
@@ -325,7 +353,11 @@ def render_v1_brachistochrone(
     x1, y1 = int(width * 0.86), int(height * 0.62)
     cyc_pts = [
         (
-            x0 + int(((radius * ((i / 40.0 * theta_end) - math.sin(i / 40.0 * theta_end))) / dx_m) * (x1 - x0)),
+            x0
+            + int(
+                ((radius * ((i / 40.0 * theta_end) - math.sin(i / 40.0 * theta_end))) / dx_m)
+                * (x1 - x0)
+            ),
             y0 + int(((radius * (1.0 - math.cos(i / 40.0 * theta_end))) / dy_m) * (y1 - y0)),
         )
         for i in range(41)
@@ -337,8 +369,20 @@ def render_v1_brachistochrone(
         img = Image.new("RGB", (width, height), (12, 16, 28))
         draw = ImageDraw.Draw(img)
 
-        draw.text((width // 2, int(height * 0.10)), rendered_labels["title"], fill=(248, 250, 252), font=f_title, anchor="mm")
-        draw.text((width // 2, int(height * 0.16)), f"{dx_m:.1f}m across · {dy_m:.1f}m drop", fill=(56, 189, 248), font=f_sub, anchor="mm")
+        draw.text(
+            (width // 2, int(height * 0.10)),
+            rendered_labels["title"],
+            fill=(248, 250, 252),
+            font=f_title,
+            anchor="mm",
+        )
+        draw.text(
+            (width // 2, int(height * 0.16)),
+            f"{dx_m:.1f}m across · {dy_m:.1f}m drop",
+            fill=(56, 189, 248),
+            font=f_sub,
+            anchor="mm",
+        )
 
         # Straight ramp & cycloid ramp
         draw.line([(x0, y0), (x1, y1)], fill=(248, 113, 113), width=4)
@@ -356,14 +400,19 @@ def render_v1_brachistochrone(
 
         draw.text(
             (width // 2, int(height * 0.76)),
-            f"Cycloid: {rendered_labels['cycloid_time']}  vs  Straight: {rendered_labels['straight_time']}",
+            (
+                f"Cycloid: {rendered_labels['cycloid_time']}  vs  "
+                f"Straight: {rendered_labels['straight_time']}"
+            ),
             fill=(16, 185, 129),
             font=f_stat,
             anchor="mm",
         )
         frames.append(img)
 
-    sha256, actual_dur = _encode_frames_to_mp4(frames, video_path, width=width, height=height, fps=fps)
+    sha256, actual_dur = _encode_frames_to_mp4(
+        frames, video_path, width=width, height=height, fps=fps
+    )
     return {
         "duration_s": actual_dur,
         "content_sha256": sha256,
