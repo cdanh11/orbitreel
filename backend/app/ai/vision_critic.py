@@ -85,48 +85,18 @@ def _style_summary(style_bible: StyleBible | dict[str, Any] | None) -> str:
     return str(style_bible)
 
 
-def _local_heuristic_score(arr: np.ndarray, expected_prompt: str, threshold: int) -> VisionVerdict:
-    """Compute deterministic local image quality score (82..94 for crisp detailed art)."""
-    h, w = arr.shape[:2]
-    std_val = float(np.std(arr))
-    gray = np.mean(arr.astype(np.float32), axis=2) if arr.ndim == 3 else arr.astype(np.float32)
-    grad_y = float(np.mean(np.abs(np.diff(gray, axis=0))))
-    grad_x = float(np.mean(np.abs(np.diff(gray, axis=1))))
-    sharpness = grad_x + grad_y
-
-    # Color channel richness
-    if arr.ndim == 3 and arr.shape[2] >= 3:
-        chan_means = np.mean(arr, axis=(0, 1))
-        color_spread = float(np.std(chan_means))
-    else:
-        color_spread = 0.0
-
-    # Score mapping calibrated so rich detailed visuals score 82..94, while flat/murky fail < 80
-    contrast_pts = min(1.0, std_val / 48.0)
-    sharp_pts = min(1.0, sharpness / 14.0)
-    color_pts = min(1.0, color_spread / 18.0)
-    res_bonus = 4.0 if min(w, h) >= 720 else 2.0
-
-    if std_val < 14.0 or sharpness < 1.6:
-        score = int(max(35, min(threshold - 6, 48 + contrast_pts * 20 + sharp_pts * 15)))
-        issues = ["low_detail_or_murky_contrast"]
-        improved = f"{expected_prompt}, crisp high-contrast studio lighting, sharp focus"
-    else:
-        raw = 78.0 + contrast_pts * 6.0 + sharp_pts * 5.0 + color_pts * 2.5 + res_bonus
-        score = int(max(82, min(94, round(raw))))
-        issues = []
-        improved = ""
-
+def _fail_closed_verdict(reason: str) -> VisionVerdict:
+    """Fail-closed verdict when Gemini Vision Critic is unavailable."""
     return VisionVerdict(
-        score=score,
-        prompt_match=score,
-        style_consistency=score,
-        visual_quality=min(96, score + 1),
-        no_artifacts=min(96, score + 2),
-        passed=score >= threshold,
-        issues=issues,
-        improved_prompt=improved,
-        reasoning="local_heuristic_fallback",
+        score=0,
+        prompt_match=0,
+        style_consistency=0,
+        visual_quality=0,
+        no_artifacts=0,
+        passed=False,
+        issues=["vision_critic_unavailable", "needs_review"],
+        improved_prompt="",
+        reasoning=reason,
     )
 
 
@@ -248,7 +218,7 @@ def evaluate_visual_asset(
             except Exception as exc:
                 logger.info("Gemini Vision Critic fallback: %s", exc)
 
-        return _local_heuristic_score(arr, expected_prompt, threshold)
+        return _fail_closed_verdict("vision_critic_unavailable_needs_review")
     finally:
         if temp_frame is not None:
             temp_frame.unlink(missing_ok=True)
