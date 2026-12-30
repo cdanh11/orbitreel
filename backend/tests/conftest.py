@@ -27,7 +27,15 @@ def pytest_configure(config: pytest.Config) -> None:
     project_assets_dir = cache_dir / "projects"
     out_dir = _SESSION_ISOLATION_ROOT / "out"
     inbox_dir = _SESSION_ISOLATION_ROOT / "inbox"
-    for d in (data_dir, oauth_dir, cache_dir, clip_cache_dir, project_assets_dir, out_dir, inbox_dir):
+    for d in (
+        data_dir,
+        oauth_dir,
+        cache_dir,
+        clip_cache_dir,
+        project_assets_dir,
+        out_dir,
+        inbox_dir,
+    ):
         d.mkdir(parents=True, exist_ok=True)
 
     from app.core import paths as core_paths
@@ -111,7 +119,15 @@ def _isolate_runtime_environment(
     project_assets_dir = cache_dir / "projects"
     out_dir = iso_root / "out"
     inbox_dir = iso_root / "inbox"
-    for d in (data_dir, oauth_dir, cache_dir, clip_cache_dir, project_assets_dir, out_dir, inbox_dir):
+    for d in (
+        data_dir,
+        oauth_dir,
+        cache_dir,
+        clip_cache_dir,
+        project_assets_dir,
+        out_dir,
+        inbox_dir,
+    ):
         d.mkdir(parents=True, exist_ok=True)
 
     # 1. Per-test isolated SQLite DB
