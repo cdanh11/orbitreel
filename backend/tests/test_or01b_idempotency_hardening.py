@@ -20,6 +20,7 @@ from app.main import create_app
 from app.models import (
     Base,
     Channel,
+    EditorialAudit,
     Output,
     OutputStatus,
     ProductionProject,
@@ -95,6 +96,16 @@ def _seed_approved_project(
         qa_report={"editorial_decision": "passed"},
     )
     session.add(proj)
+    session.flush()
+    session.add(
+        EditorialAudit(
+            project_id=proj.id,
+            stage="human_review",
+            decision="human_approved",
+            reasoning="OR-01b test seed",
+            content_sha256=expected_sha,
+        )
+    )
     session.commit()
     session.refresh(ch)
     session.refresh(out)
