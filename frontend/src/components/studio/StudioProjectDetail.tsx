@@ -163,9 +163,14 @@ export function StudioProjectDetail({
 
   const handleApprove = async () => {
     if (!selected) return
+    const reason = window.prompt(
+      'Lý do duyệt xuất bản (bắt buộc):',
+      'Admin đã kiểm tra nội dung, âm thanh và số liệu',
+    )
+    if (!reason || !reason.trim()) return
     setActionBusy(true)
     try {
-      const updated = await approveProject(selected.id)
+      const updated = await approveProject(selected.id, reason.trim())
       syncAfterMutation(updated)
       onNotify(`Đã duyệt video #${updated.id}`, 'success')
     } catch (exc) {
