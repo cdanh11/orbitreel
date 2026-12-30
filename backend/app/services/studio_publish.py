@@ -21,6 +21,10 @@ from app.services.commerce import build_monetization_block
 from app.services.mcn import compute_next_golden_slot
 
 
+class FallbackContentPublishError(Exception):
+    """Raised when attempting to publish an offline-fallback storyboard."""
+
+
 class DuplicatePublishError(Exception):
     """Raised when an output or content_sha256 is already active/published on a channel."""
 
@@ -133,6 +137,15 @@ def publish_project_output_idempotent(
     dry_run: bool = False,
 ) -> PublishRecord:
     """Persist PublishRecord BEFORE YouTube insert and enforce content_sha256 idempotency."""
+    is_fallback = bool(
+        (getattr(project, "brief_json", None) or {}).get("is_fallback")
+        or (getattr(project, "social_package", None) or {}).get("is_fallback")
+    )
+    if is_fallback:
+        raise FallbackContentPublishError(
+            "Nội dung từ kịch bản fallback (AI offline) không được phép xuất bản"
+        )
+
     video_path = Path(str(getattr(output, "path", "") or ""))
     resolved_sha256 = (getattr(output, "content_sha256", None) or "").strip() or (
         _compute_file_sha256(video_path) if video_path.is_file() else None
