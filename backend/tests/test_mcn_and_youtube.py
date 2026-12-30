@@ -209,7 +209,8 @@ def test_youtube_oauth_sync_publish_and_comments_api(
     # 5. Dry-run scheduled publish
     out_file = tmp_path / "video.mp4"
     out_file.write_bytes(b"mp4bytes")
-    from app.models import Output
+    import hashlib
+    from app.models import EditorialAudit, Output
 
     output = Output(
         channel_id=ch["id"],
@@ -217,6 +218,7 @@ def test_youtube_oauth_sync_publish_and_comments_api(
         caption_text="Demo caption",
         hashtags=["#ai"],
         duration_s=20.0,
+        content_sha256=hashlib.sha256(b"mp4bytes").hexdigest(),
     )
     session.add(output)
     session.flush()
@@ -230,6 +232,16 @@ def test_youtube_oauth_sync_publish_and_comments_api(
         },
     )
     session.add(proj)
+    session.flush()
+    session.add(
+        EditorialAudit(
+            project_id=proj.id,
+            stage="human_review",
+            decision="human_approved",
+            reasoning="MCN test seed",
+            content_sha256=output.content_sha256,
+        )
+    )
     session.commit()
 
     pub_resp = client.post(f"/api/youtube/publish/{proj.id}", json={"dry_run": True})
