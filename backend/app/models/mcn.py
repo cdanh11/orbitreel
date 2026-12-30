@@ -100,6 +100,7 @@ class EditorialAudit(IdMixin, TimestampMixin, Base):
     )
     decision: Mapped[str] = mapped_column(String(30), nullable=False)
     reasoning: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    content_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
 
 
 class CreativeIdea(IdMixin, TimestampMixin, Base):
