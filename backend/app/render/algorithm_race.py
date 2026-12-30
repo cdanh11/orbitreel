@@ -12,6 +12,7 @@ import tempfile
 import wave
 from bisect import bisect_right
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -70,6 +71,7 @@ class _TrackedArray:
         self.data[idx] = val
 
 
+@lru_cache(maxsize=64)
 def _load_font(size: int, bold: bool = True) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     candidates = (
         [
@@ -586,6 +588,7 @@ def render_sorting_race_short(
     *,
     seed: int = 20261231,
     n_elements: int = 180,
+    voice_enabled: bool = True,
 ) -> dict[str, Any]:
     """Render a 1080x1920 60fps CS-accurate 3-way sorting race Short."""
     out_file = Path(output_path)
@@ -636,8 +639,12 @@ def render_sorting_race_short(
         synth_wav = tmp / "synth.wav"
         silent_mp4 = tmp / "video_only.mp4"
 
-        word_timings = asyncio.run(_synth_voice_with_timings_async(narration, voice_mp3))
-        voice_dur = _probe_duration_s(ffmpeg_bin, voice_mp3)
+        if voice_enabled:
+            word_timings = asyncio.run(_synth_voice_with_timings_async(narration, voice_mp3))
+            voice_dur = _probe_duration_s(ffmpeg_bin, voice_mp3)
+        else:
+            word_timings = []
+            voice_dur = 0.0
 
         max_finish_frame = max(tr.finish_frame for tr in traces)
         total_duration_s = max(voice_dur + 1.0, (max_finish_frame / FPS) + 3.5)
@@ -858,37 +865,63 @@ def render_sorting_race_short(
         if ret != 0:
             raise RuntimeError(f"ffmpeg rawvideo failed: {stderr_bytes.decode(errors='ignore')}")
 
-        mix_cmd = [
-            ffmpeg_bin,
-            "-y",
-            "-i",
-            str(silent_mp4),
-            "-i",
-            str(voice_mp3),
-            "-i",
-            str(synth_wav),
-            "-filter_complex",
-            (
-                "[1:a]volume=1.0,apad[v];"
-                "[2:a]volume=0.35[s];"
-                "[v][s]amix=inputs=2:duration=first:dropout_transition=2,"
-                "loudnorm=I=-14:TP=-1.5:LRA=11[aout]"
-            ),
-            "-map",
-            "0:v:0",
-            "-map",
-            "[aout]",
-            "-c:v",
-            "copy",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "192k",
-            "-movflags",
-            "+faststart",
-            "-shortest",
-            str(out_file),
-        ]
+        if voice_enabled:
+            mix_cmd = [
+                ffmpeg_bin,
+                "-y",
+                "-i",
+                str(silent_mp4),
+                "-i",
+                str(voice_mp3),
+                "-i",
+                str(synth_wav),
+                "-filter_complex",
+                (
+                    "[1:a]volume=1.0,apad[v];"
+                    "[2:a]volume=0.35[s];"
+                    "[v][s]amix=inputs=2:duration=first:dropout_transition=2,"
+                    "loudnorm=I=-14:TP=-1.5:LRA=11[aout]"
+                ),
+                "-map",
+                "0:v:0",
+                "-map",
+                "[aout]",
+                "-c:v",
+                "copy",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                "-movflags",
+                "+faststart",
+                "-shortest",
+                str(out_file),
+            ]
+        else:
+            mix_cmd = [
+                ffmpeg_bin,
+                "-y",
+                "-i",
+                str(silent_mp4),
+                "-i",
+                str(synth_wav),
+                "-filter_complex",
+                "[1:a]volume=0.35,loudnorm=I=-14:TP=-1.5:LRA=11[aout]",
+                "-map",
+                "0:v:0",
+                "-map",
+                "[aout]",
+                "-c:v",
+                "copy",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                "-movflags",
+                "+faststart",
+                "-shortest",
+                str(out_file),
+            ]
         subprocess.run(mix_cmd, capture_output=True, text=True, check=True)
 
     sha256 = hashlib.sha256(out_file.read_bytes()).hexdigest()
