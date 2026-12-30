@@ -233,7 +233,7 @@ def test_script_patch_upload_asset_approve_reject_delete(
     assert run_resp.json()["status"] == ProjectStatus.SOURCING.value
 
     # Approve
-    app_resp = client.post(f"/api/projects/{proj.id}/approve")
+    app_resp = client.post(f"/api/projects/{proj.id}/approve", json={"reason": "Test approve"})
     assert app_resp.status_code == 200
     assert app_resp.json()["status"] == ProjectStatus.APPROVED.value
     session.refresh(output)
