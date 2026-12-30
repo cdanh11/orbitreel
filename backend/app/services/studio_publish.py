@@ -304,6 +304,7 @@ def publish_project_output_idempotent(
         rec.error = pub_res.error
     else:
         rec.status = "needs_reconcile"
+        rec.upload_session_uri = raw_info.get("upload_session_uri") or rec.upload_session_uri
         rec.error = pub_res.error
 
     session.commit()
