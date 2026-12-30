@@ -332,9 +332,9 @@ def build_experiment_worker(
             description=str(yt_meta.get("caption") or out.caption_text or ""),
             tags=list(yt_meta.get("hashtags") or out.hashtags or []),
             scheduled_dt=scheduled_dt,
-            dry_run=False,
+            dry_run=bool(get_settings().experiment_upload_dry_run),
         )
-        if rec.status == "scheduled":
+        if rec.status in ("scheduled", "simulated"):
             return ProductionState.SCHEDULED
         if rec.status == "needs_reconcile":
             return ProductionState.NEEDS_RECONCILE
