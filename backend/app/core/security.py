@@ -16,10 +16,16 @@ _OAUTH_STATE_LOCK = threading.Lock()
 
 
 def require_api_key(request: Request) -> None:
-    """Require X-API-Key header matching settings.api_auth_token when configured."""
-    token = (get_settings().api_auth_token or "").strip()
+    """Require X-API-Key header matching settings.api_auth_token (default-deny when unset)."""
+    settings = get_settings()
+    token = (settings.api_auth_token or "").strip()
     if not token:
-        return
+        if getattr(settings, "allow_insecure_dev", False):
+            return
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="API_AUTH_TOKEN is not configured; write access denied",
+        )
     provided = request.headers.get("X-API-Key", "")
     if not provided or not secrets.compare_digest(
         provided.encode("utf-8"), token.encode("utf-8")
@@ -28,6 +34,12 @@ def require_api_key(request: Request) -> None:
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or missing API key",
         )
+
+
+def require_write_api_key(request: Request) -> None:
+    """Enforce require_api_key on all mutating HTTP methods at router level."""
+    if request.method.upper() in {"POST", "PUT", "PATCH", "DELETE"}:
+        require_api_key(request)
 
 
 def issue_oauth_state(channel_id: int) -> str:
