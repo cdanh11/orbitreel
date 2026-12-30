@@ -93,7 +93,7 @@ def seed_ideas_into_db(
                 hypothesis=localized_explanation,
                 simulation_spec_json=spec,
                 sources_json=list(item.get("sources") or []),
-                brand_safety_score=100,
+                brand_safety_score=0,
                 status="idea",
             )
         )
