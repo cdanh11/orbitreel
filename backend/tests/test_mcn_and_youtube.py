@@ -210,6 +210,7 @@ def test_youtube_oauth_sync_publish_and_comments_api(
     out_file = tmp_path / "video.mp4"
     out_file.write_bytes(b"mp4bytes")
     import hashlib
+
     from app.models import EditorialAudit, Output
 
     output = Output(
