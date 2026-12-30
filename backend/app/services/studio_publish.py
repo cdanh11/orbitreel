@@ -171,6 +171,13 @@ def _assert_project_publishable(
                 "Quyết định human_approved không khớp content_sha256 của output hiện tại"
             )
 
+    proj_lang = (getattr(project, "language", None) or "").strip().lower()
+    brief = getattr(project, "brief_json", None) or {}
+    if proj_lang.startswith("ja") and "ja_reviewed" in brief and not bool(brief.get("ja_reviewed")):
+        raise FallbackContentPublishError(
+            "Nội dung tiếng Nhật cần ja_reviewed=true (đã kiểm tiếng Nhật) trước khi xuất bản"
+        )
+
 
 def verify_output_file_sha256(output: Output) -> str:
     """Compute SHA-256 from real file on disk; fail-closed if missing or mismatched."""
