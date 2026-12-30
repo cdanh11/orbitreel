@@ -1137,6 +1137,11 @@ def process_project(
                 if not project.title.strip() or project.title in ("Video sản phẩm", "Dự án mới"):
                     project.title = storyboard.title
 
+            if getattr(storyboard, "is_fallback", False):
+                updated_brief = dict(project.brief_json or {})
+                updated_brief["is_fallback"] = True
+                project.brief_json = updated_brief
+
             # Layer 2 Editorial & Compliance Audit
             recent_titles = _recent_channel_titles(session, channel.id, project.id)
             compliance = audit_script_compliance(
