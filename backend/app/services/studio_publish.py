@@ -150,7 +150,8 @@ def _assert_project_publishable(session: Session, project: ProductionProject) ->
     )
     if latest_audit is not None and str(latest_audit.decision or "") in blocked_decisions:
         raise FallbackContentPublishError(
-            f"EditorialAudit mới nhất có quyết định '{latest_audit.decision}', không được phép xuất bản"
+            f"EditorialAudit mới nhất có quyết định '{latest_audit.decision}', "
+            "không được phép xuất bản"
         )
 
 
