@@ -1,4 +1,4 @@
-"""OR-01b: Hardening tests for YouTubePublisher routing, pre-commit uploading, network reconcile, and concurrency."""
+"""OR-01b: YouTubePublisher routing, pre-commit uploading, reconcile, and concurrency tests."""
 
 from __future__ import annotations
 
