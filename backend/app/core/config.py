@@ -77,6 +77,7 @@ class Settings(BaseSettings):
     db_backup_keep_days: int = 14
     tmp_cleanup_days: int = 3
     social_publish_enabled: bool = False
+    experiment_upload_dry_run: bool = True
     commerce_auto_inject: bool = False
     api_auth_token: str = ""
     allow_insecure_dev: bool = False
