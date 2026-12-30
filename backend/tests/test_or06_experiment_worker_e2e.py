@@ -83,6 +83,7 @@ def test_experiment_pipeline_e2e_pause_at_review_and_crash_restart_at_every_stat
         "height": 640,
         "duration_s": 2.0,
         "voice_enabled": False,
+        "ja_reviewed": True,
     }
     session.commit()
 
