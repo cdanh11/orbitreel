@@ -19,6 +19,7 @@ from app.core.db import get_session
 from app.models import (
     ApprovalMode,
     Channel,
+    EditorialAudit,
     Output,
     OutputStatus,
     ProductionProject,
@@ -691,12 +692,24 @@ def patch_project_script(
     if project is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy dự án")
 
+    was_fallback = bool(
+        (project.brief_json or {}).get("is_fallback")
+        or (project.script_json or {}).get("is_fallback")
+        or (project.social_package or {}).get("is_fallback")
+    )
+
     if payload.title is not None:
         project.title = payload.title.strip()[:200]
     if payload.script_json is not None:
-        project.script_json = payload.script_json
+        next_script = dict(payload.script_json)
+        if was_fallback:
+            next_script["is_fallback"] = True
+        project.script_json = next_script
     if payload.social_package is not None:
-        project.social_package = payload.social_package
+        next_social = dict(payload.social_package)
+        if was_fallback:
+            next_social["is_fallback"] = True
+        project.social_package = next_social
 
     if payload.scenes is not None:
         existing_by_id = {s.id: s for s in project.scenes}
@@ -723,6 +736,24 @@ def patch_project_script(
             target.transition_in = item.transition_in
             target.sfx_cue = item.sfx_cue
             target.duration_s = float(item.duration_s)
+
+    # Editing script/social requires re-audit (fail-closed)
+    project.qa_report = {
+        **(project.qa_report or {}),
+        "editorial_decision": "needs_review",
+    }
+    session.add(
+        EditorialAudit(
+            project_id=project.id,
+            stage="script_edit",
+            topic_score=0,
+            rpm_score=0,
+            safety_score=0,
+            policy_flags=["script_edited_requires_re_audit"],
+            decision="needs_review",
+            reasoning="Kịch bản đã chỉnh sửa, cần kiểm duyệt lại trước khi xuất bản",
+        )
+    )
 
     session.commit()
     session.refresh(project)
