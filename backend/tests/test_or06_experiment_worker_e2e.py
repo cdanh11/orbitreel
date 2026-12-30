@@ -175,6 +175,7 @@ def test_experiment_pipeline_e2e_pause_at_review_and_crash_restart_at_every_stat
 
     monkeypatch.setattr(yt_pub, "_load_credentials", lambda _cid: object())
     monkeypatch.setattr(yt_pub, "build", lambda *_a, **_kw: _FakeYT())
+    monkeypatch.setattr(get_settings(), "experiment_upload_dry_run", False)
 
     for idx, expected_state in enumerate(
         [ProductionState.UPLOADING.value, ProductionState.SCHEDULED.value], start=5
