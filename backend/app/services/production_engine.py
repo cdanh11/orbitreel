@@ -108,18 +108,6 @@ ALLOWED_TRANSITIONS: dict[ProductionState, set[ProductionState]] = {
     },
 }
 
-DEFAULT_NEXT_STEP: dict[ProductionState, ProductionState] = {
-    ProductionState.PLANNED: ProductionState.SCRIPTED,
-    ProductionState.SCRIPTED: ProductionState.RENDERED,
-    ProductionState.RENDERED: ProductionState.QA_PASSED,
-    ProductionState.QA_PASSED: ProductionState.AWAITING_REVIEW,
-    ProductionState.AWAITING_REVIEW: ProductionState.APPROVED,
-    ProductionState.APPROVED: ProductionState.UPLOADING,
-    ProductionState.UPLOADING: ProductionState.SCHEDULED,
-    ProductionState.SCHEDULED: ProductionState.PUBLISHED,
-    ProductionState.PUBLISHED: ProductionState.ARCHIVED,
-}
-
 TERMINAL_STATES: frozenset[str] = frozenset(
     {
         ProductionState.PUBLISHED.value,
@@ -177,13 +165,34 @@ def claim_next_job(
     worker_id: str,
     lease_seconds: int = 300,
     now: datetime | None = None,
+    allowed_states: set[str] | None = None,
 ) -> Job | None:
     """Atomically claim the next eligible job using SQLite UPDATE ... RETURNING id."""
+    if allowed_states is not None and not allowed_states:
+        return None
     now = now or datetime.utcnow()
     lease_until = now + timedelta(seconds=lease_seconds)
 
+    state_filter = ""
+    params: dict[str, object] = {
+        "worker_id": worker_id,
+        "lease_until": lease_until,
+        "running_status": JobStatus.RUNNING.value,
+        "queued_status": JobStatus.QUEUED.value,
+        "retry_state": ProductionState.FAILED_RETRYABLE.value,
+        "now": now,
+    }
+    if allowed_states is not None:
+        valid_states = sorted(
+            ProductionState(s).value for s in allowed_states
+        )
+        placeholders = ", ".join(f":st_{idx}" for idx in range(len(valid_states)))
+        state_filter = f" AND step_state IN ({placeholders})"
+        for idx, st_val in enumerate(valid_states):
+            params[f"st_{idx}"] = st_val
+
     stmt = text(
-        """
+        f"""
         UPDATE jobs
         SET lease_owner = :worker_id,
             lease_until = :lease_until,
@@ -196,24 +205,14 @@ def claim_next_job(
                 (status = :queued_status AND (next_run_at IS NULL OR next_run_at <= :now))
                 OR (step_state = :retry_state AND (next_run_at IS NULL OR next_run_at <= :now))
             )
-            AND (lease_owner IS NULL OR lease_until < :now)
+            AND (lease_owner IS NULL OR lease_until < :now){state_filter}
             ORDER BY id ASC
             LIMIT 1
         )
         RETURNING id
         """
     )
-    row = session.execute(
-        stmt,
-        {
-            "worker_id": worker_id,
-            "lease_until": lease_until,
-            "running_status": JobStatus.RUNNING.value,
-            "queued_status": JobStatus.QUEUED.value,
-            "retry_state": ProductionState.FAILED_RETRYABLE.value,
-            "now": now,
-        },
-    ).fetchone()
+    row = session.execute(stmt, params).fetchone()
     session.commit()
 
     if row is None:
@@ -458,8 +457,16 @@ class ProductionEngine:
         return self._claim_and_execute()
 
     def _claim_and_execute(self) -> int | None:
+        if not self._handlers:
+            return None
+        allowed = {s.value for s in self._handlers}
         with self.session_factory() as session:
-            job = claim_next_job(session, self.worker_id, lease_seconds=self.lease_seconds)
+            job = claim_next_job(
+                session,
+                self.worker_id,
+                lease_seconds=self.lease_seconds,
+                allowed_states=allowed,
+            )
             if job is None:
                 return None
             job_id = job.id
@@ -472,10 +479,11 @@ class ProductionEngine:
             )
             try:
                 handler = self._handlers.get(current_state)
-                if handler is not None:
-                    next_state = ProductionState(handler(session, job))
-                else:
-                    next_state = DEFAULT_NEXT_STEP.get(current_state, current_state)
+                if handler is None:
+                    raise RuntimeError(
+                        f"No handler registered for state {current_state.value}"
+                    )
+                next_state = ProductionState(handler(session, job))
 
                 if next_state != current_state:
                     transition_job_state(session, job, next_state)
