@@ -440,6 +440,11 @@ def _finalize_project_output(
     # All non-rejected renders stop at ProjectStatus.AWAITING_REVIEW until Admin approves.
     output_status = OutputStatus.DRAFT.value
     thumb = str(thumbnail_path) if thumbnail_path and thumbnail_path.exists() else None
+    output_sha256: str | None = None
+    if output_path.is_file():
+        from app.publishers.youtube import _compute_file_sha256
+
+        output_sha256 = _compute_file_sha256(output_path)
     output = Output(
         job_id=None,
         channel_id=channel.id,
@@ -454,6 +459,7 @@ def _finalize_project_output(
         duration_s=duration_s,
         status=output_status,
         social_package=project.social_package or {},
+        content_sha256=output_sha256,
     )
     session.add(output)
     if music:
