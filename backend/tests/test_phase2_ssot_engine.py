@@ -249,6 +249,9 @@ def test_production_engine_lease_claim_recovery_and_checkpointing(ssot_session_f
         j.step_state = ProductionState.PLANNED.value
         session.commit()
 
+    engine_a.register_handler(
+        ProductionState.PLANNED, lambda _s, _j: ProductionState.SCRIPTED
+    )
     ran_id = engine_a.run_once()
     assert ran_id == job_id
     assert engine_b.run_once() is None
