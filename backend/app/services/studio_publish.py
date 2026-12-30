@@ -2,15 +2,43 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+from pathlib import Path
 from typing import Any
 
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.ai.base import SceneDraft
 from app.models import Channel, Output, ProductionProject, PublishRecord
-from app.publishers.youtube import is_channel_connected, upload_scheduled_video
+from app.publishers.youtube import (
+    _compute_file_sha256,
+    is_channel_connected,
+    upload_scheduled_video,
+)
 from app.services.commerce import build_monetization_block
 from app.services.mcn import compute_next_golden_slot
+
+
+class DuplicatePublishError(Exception):
+    """Raised when an output or content_sha256 is already active/published on a channel."""
+
+    def __init__(
+        self,
+        existing: PublishRecord,
+        message: str | None = None,
+        *,
+        needs_reconcile: bool = False,
+    ) -> None:
+        self.existing = existing
+        self.needs_reconcile = needs_reconcile
+        detail = message or (
+            "Video đang chờ đối soát sau lỗi upload trước đó; không tự động upload lại"
+            if needs_reconcile
+            else "Video này đã được xuất bản hoặc lên lịch trên kênh này"
+        )
+        super().__init__(detail)
 
 
 def _extract_caption_from_social(social_package: dict[str, Any]) -> tuple[str, list[str]]:
@@ -91,6 +119,185 @@ def inject_monetization_into_social(
     return pkg_copy
 
 
+def publish_project_output_idempotent(
+    session: Session,
+    *,
+    project: ProductionProject,
+    channel: Channel,
+    output: Output,
+    title: str,
+    description: str,
+    tags: list[str],
+    scheduled_dt: datetime | None,
+    thumbnail_path: str | Path | None = None,
+    dry_run: bool = False,
+) -> PublishRecord:
+    """Persist PublishRecord BEFORE YouTube insert and enforce content_sha256 idempotency."""
+    video_path = Path(str(getattr(output, "path", "") or ""))
+    resolved_sha256 = (getattr(output, "content_sha256", None) or "").strip() or (
+        _compute_file_sha256(video_path) if video_path.is_file() else None
+    )
+    if resolved_sha256 and not getattr(output, "content_sha256", None):
+        output.content_sha256 = resolved_sha256
+
+    resolved_synthetic = bool(
+        getattr(project, "contains_synthetic_media", False)
+        or getattr(output, "contains_synthetic_media", False)
+    )
+
+    blocked_statuses = (
+        ("scheduled", "published", "simulated")
+        if dry_run
+        else ("uploading", "needs_reconcile", "scheduled", "published")
+    )
+    existing_by_output = session.scalar(
+        select(PublishRecord)
+        .where(
+            PublishRecord.channel_id == channel.id,
+            PublishRecord.output_id == output.id,
+            PublishRecord.platform == "youtube",
+            PublishRecord.status.in_(blocked_statuses),
+        )
+        .limit(1)
+    )
+    if existing_by_output is not None:
+        raise DuplicatePublishError(
+            existing_by_output,
+            needs_reconcile=existing_by_output.status in ("uploading", "needs_reconcile"),
+        )
+
+    if not dry_run and resolved_sha256:
+        existing_by_hash = session.scalar(
+            select(PublishRecord)
+            .where(
+                PublishRecord.channel_id == channel.id,
+                PublishRecord.platform == "youtube",
+                PublishRecord.content_sha256 == resolved_sha256,
+                PublishRecord.status.in_(
+                    ("uploading", "needs_reconcile", "scheduled", "published")
+                ),
+            )
+            .limit(1)
+        )
+        if existing_by_hash is not None:
+            raise DuplicatePublishError(
+                existing_by_hash,
+                needs_reconcile=existing_by_hash.status in ("uploading", "needs_reconcile"),
+            )
+
+    if dry_run:
+        pub_res = upload_scheduled_video(
+            channel=channel,
+            output=output,
+            title=title,
+            description=description,
+            tags=tags,
+            scheduled_publish_at=scheduled_dt,
+            thumbnail_path=thumbnail_path,
+            dry_run=True,
+            contains_synthetic_media=resolved_synthetic,
+            content_sha256=resolved_sha256,
+            session=session,
+        )
+        rec = PublishRecord(
+            project_id=project.id,
+            output_id=output.id,
+            channel_id=channel.id,
+            platform="youtube",
+            remote_video_id=pub_res.post_id,
+            remote_url=pub_res.post_url,
+            title=title[:300],
+            visibility="scheduled",
+            scheduled_publish_at=scheduled_dt,
+            status="simulated" if pub_res.success else "failed",
+            error=pub_res.error,
+            content_sha256=resolved_sha256,
+            contains_synthetic_media=resolved_synthetic,
+        )
+        session.add(rec)
+        session.commit()
+        session.refresh(rec)
+        return rec
+
+    rec = PublishRecord(
+        project_id=project.id,
+        output_id=output.id,
+        channel_id=channel.id,
+        platform="youtube",
+        title=title[:300],
+        visibility="scheduled",
+        scheduled_publish_at=scheduled_dt,
+        status="uploading",
+        content_sha256=resolved_sha256,
+        contains_synthetic_media=resolved_synthetic,
+    )
+    session.add(rec)
+    try:
+        session.commit()
+    except IntegrityError as exc:
+        session.rollback()
+        conflict = None
+        if resolved_sha256:
+            conflict = session.scalar(
+                select(PublishRecord)
+                .where(
+                    PublishRecord.channel_id == channel.id,
+                    PublishRecord.platform == "youtube",
+                    PublishRecord.content_sha256 == resolved_sha256,
+                    PublishRecord.status.notin_(("failed", "simulated")),
+                )
+                .limit(1)
+            )
+        if conflict is not None:
+            raise DuplicatePublishError(
+                conflict,
+                needs_reconcile=conflict.status in ("uploading", "needs_reconcile"),
+            ) from exc
+        raise
+
+    session.refresh(rec)
+
+    try:
+        pub_res = upload_scheduled_video(
+            channel=channel,
+            output=output,
+            title=title,
+            description=description,
+            tags=tags,
+            scheduled_publish_at=scheduled_dt,
+            thumbnail_path=thumbnail_path,
+            dry_run=False,
+            contains_synthetic_media=resolved_synthetic,
+            content_sha256=resolved_sha256,
+            session=session,
+            exclude_record_id=rec.id,
+        )
+    except Exception as exc:
+        rec.status = "needs_reconcile"
+        rec.error = str(exc)
+        session.commit()
+        session.refresh(rec)
+        return rec
+
+    raw_info = pub_res.raw if isinstance(pub_res.raw, dict) else {}
+    if pub_res.success:
+        rec.status = "scheduled"
+        rec.remote_video_id = pub_res.post_id
+        rec.remote_url = pub_res.post_url
+        rec.upload_session_uri = raw_info.get("upload_session_uri")
+        rec.error = None
+    elif raw_info.get("pre_upload_error"):
+        rec.status = "failed"
+        rec.error = pub_res.error
+    else:
+        rec.status = "needs_reconcile"
+        rec.error = pub_res.error
+
+    session.commit()
+    session.refresh(rec)
+    return rec
+
+
 def schedule_youtube_publish_for_project(
     session: Session,
     project: ProductionProject,
@@ -110,28 +317,15 @@ def schedule_youtube_publish_for_project(
     yt_title = str(yt_meta.get("title") or project.title or "OrbitReel Video")
     yt_desc = str(yt_meta.get("caption") or caption_text or "")
     yt_tags = list(yt_meta.get("hashtags") or hashtags or [])
-    pub_res = upload_scheduled_video(
+    return publish_project_output_idempotent(
+        session=session,
+        project=project,
         channel=channel,
         output=output,
         title=yt_title,
         description=yt_desc,
         tags=yt_tags,
-        scheduled_publish_at=scheduled_dt,
+        scheduled_dt=scheduled_dt,
         thumbnail_path=thumbnail_path,
         dry_run=not is_channel_connected(channel.id),
     )
-    record = PublishRecord(
-        project_id=project.id,
-        output_id=output.id,
-        channel_id=channel.id,
-        platform="youtube",
-        remote_video_id=pub_res.post_id,
-        remote_url=pub_res.post_url,
-        title=yt_title[:300],
-        visibility="scheduled",
-        scheduled_publish_at=scheduled_dt,
-        status="scheduled" if pub_res.success else "failed",
-        error=pub_res.error,
-    )
-    session.add(record)
-    return record
