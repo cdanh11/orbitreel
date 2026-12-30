@@ -8,6 +8,7 @@ import math
 import random
 import subprocess
 import tempfile
+from collections.abc import Iterable
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -326,8 +327,8 @@ def _draw_beat_reveal(
     )
 
 
-def _encode_frames_to_mp4(
-    frames: list[Image.Image],
+def _encode_frame_stream_to_mp4(
+    frame_iter: Iterable[Image.Image],
     out_path: Path,
     *,
     width: int,
@@ -362,7 +363,7 @@ def _encode_frames_to_mp4(
         "-c:v",
         "libx264",
         "-preset",
-        "fast",
+        "veryfast",
         "-crf",
         "20",
         "-pix_fmt",
@@ -378,14 +379,23 @@ def _encode_frames_to_mp4(
     ]
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     assert proc.stdin is not None
-    for frame in frames:
-        proc.stdin.write(frame.tobytes())
-    proc.stdin.close()
+    frame_count = 0
+    try:
+        for frame in frame_iter:
+            rgb_frame = frame if frame.mode == "RGB" else frame.convert("RGB")
+            proc.stdin.write(rgb_frame.tobytes())
+            frame_count += 1
+    finally:
+        proc.stdin.close()
     stderr_bytes = proc.stderr.read() if proc.stderr else b""
     if proc.wait() != 0:
         raise RuntimeError(f"ffmpeg failed: {stderr_bytes.decode(errors='ignore')}")
-    sha256 = hashlib.sha256(out_path.read_bytes()).hexdigest()
-    duration_s = round(len(frames) / max(1, fps), 2)
+    hasher = hashlib.sha256()
+    with out_path.open("rb") as fh:
+        while chunk := fh.read(1024 * 1024):
+            hasher.update(chunk)
+    sha256 = hasher.hexdigest()
+    duration_s = round(frame_count / max(1, fps), 2)
     return sha256, duration_s
 
 
@@ -468,104 +478,107 @@ def render_p3_galton(
     bin_step = (chart_x1 - chart_x0) / len(bins)
     bar_w = max(4, int(bin_step) - 4)
 
-    frames: list[Image.Image] = []
-    for f_idx in range(total_frames):
-        t_sec = f_idx / max(1, fps)
-        img = Image.new("RGB", (width, height), (9, 13, 22))
-        draw = ImageDraw.Draw(img)
+    def _iter_frames() -> Iterable[Image.Image]:
+        for f_idx in range(total_frames):
+            t_sec = f_idx / max(1, fps)
+            img = Image.new("RGB", (width, height), (9, 13, 22))
+            draw = ImageDraw.Draw(img)
 
-        if t_sec < t_hook_end:
-            _draw_beat_hook(
-                draw,
-                width=width,
-                height=height,
-                lang=lang,
-                title=copy["title"],
-                hook=copy["hook"],
-                recorded_texts=pre_reveal_texts,
-            )
-        elif t_sec < t_choices_end:
-            p_ch = (t_sec - t_hook_end) / max(0.01, t_choices_end - t_hook_end)
-            rem = max(1, int(math.ceil((1.0 - p_ch) * 5.0)))
-            _draw_beat_choices(
-                draw,
-                width=width,
-                height=height,
-                lang=lang,
-                title=copy["title"],
-                choices=copy["choices"],
-                countdown_label=copy["countdown_label"],
-                remaining_s=rem,
-                progress=p_ch,
-                recorded_texts=pre_reveal_texts,
-            )
-        elif t_sec < t_sim_end:
-            sim_p = min(1.0, (t_sec - t_choices_end) / max(0.01, t_sim_end - t_choices_end))
-            sim_hdr = copy["title"]
-            landed_total = int(round(sim_p * balls))
-            counter_txt = f"{copy['balls_word']}: {landed_total:,} / {balls:,}"
-            pre_reveal_texts.update({sim_hdr, counter_txt})
-            draw.text((cx, sy0 + 20), sim_hdr, fill=(248, 250, 252), font=f_hdr, anchor="mm")
-            draw.text((cx, sy0 + 58), counter_txt, fill=(56, 189, 248), font=f_sub, anchor="mm")
+            if t_sec < t_hook_end:
+                _draw_beat_hook(
+                    draw,
+                    width=width,
+                    height=height,
+                    lang=lang,
+                    title=copy["title"],
+                    hook=copy["hook"],
+                    recorded_texts=pre_reveal_texts,
+                )
+            elif t_sec < t_choices_end:
+                p_ch = (t_sec - t_hook_end) / max(0.01, t_choices_end - t_hook_end)
+                rem = max(1, int(math.ceil((1.0 - p_ch) * 5.0)))
+                _draw_beat_choices(
+                    draw,
+                    width=width,
+                    height=height,
+                    lang=lang,
+                    title=copy["title"],
+                    choices=copy["choices"],
+                    countdown_label=copy["countdown_label"],
+                    remaining_s=rem,
+                    progress=p_ch,
+                    recorded_texts=pre_reveal_texts,
+                )
+            elif t_sec < t_sim_end:
+                sim_p = min(1.0, (t_sec - t_choices_end) / max(0.01, t_sim_end - t_choices_end))
+                sim_hdr = copy["title"]
+                landed_total = int(round(sim_p * balls))
+                counter_txt = f"{copy['balls_word']}: {landed_total:,} / {balls:,}"
+                pre_reveal_texts.update({sim_hdr, counter_txt})
+                draw.text((cx, sy0 + 20), sim_hdr, fill=(248, 250, 252), font=f_hdr, anchor="mm")
+                draw.text((cx, sy0 + 58), counter_txt, fill=(56, 189, 248), font=f_sub, anchor="mm")
 
-            # Draw 12 triangular rows of pegs
-            peg_r = max(2, width // 180)
-            for r in range(rows):
-                py = int(peg_top_y + r * peg_dy)
-                row_offset = (r * peg_dx) / 2.0
-                for c in range(r + 1):
-                    px = int(cx - row_offset + c * peg_dx)
-                    draw.ellipse(
-                        [px - peg_r, py - peg_r, px + peg_r, py + peg_r],
-                        fill=(148, 163, 184),
-                    )
+                # Draw 12 triangular rows of pegs
+                peg_r = max(2, width // 180)
+                for r in range(rows):
+                    py = int(peg_top_y + r * peg_dy)
+                    row_offset = (r * peg_dx) / 2.0
+                    for c in range(r + 1):
+                        px = int(cx - row_offset + c * peg_dx)
+                        draw.ellipse(
+                            [px - peg_r, py - peg_r, px + peg_r, py + peg_r],
+                            fill=(148, 163, 184),
+                        )
 
-            # Animate falling balls bouncing through the pegs
-            ball_r = max(3, width // 120)
-            for b_i, b_path in enumerate(tracer_paths):
-                launch_p = (b_i / n_tracers) * 0.78
-                local_p = (sim_p - launch_p) / 0.22
-                if 0.0 <= local_p <= 1.0:
-                    row_f = local_p * rows
-                    r_lo = min(rows - 1, int(row_f))
-                    frac = row_f - r_lo
-                    c_lo = b_path[r_lo]
-                    c_hi = b_path[r_lo + 1]
-                    x_lo = cx - (r_lo * peg_dx) / 2.0 + c_lo * peg_dx
-                    x_hi = cx - ((r_lo + 1) * peg_dx) / 2.0 + c_hi * peg_dx
-                    bx = int(x_lo + frac * (x_hi - x_lo))
-                    by = int(
-                        peg_top_y
-                        + (r_lo + frac) * peg_dy
-                        - math.sin(frac * math.pi) * (peg_dy * 0.28)
-                    )
-                    draw.ellipse(
-                        [bx - ball_r, by - ball_r, bx + ball_r, by + ball_r],
-                        fill=(250, 204, 21),
-                    )
+                # Animate falling balls bouncing through the pegs
+                ball_r = max(3, width // 120)
+                for b_i, b_path in enumerate(tracer_paths):
+                    launch_p = (b_i / n_tracers) * 0.78
+                    local_p = (sim_p - launch_p) / 0.22
+                    if 0.0 <= local_p <= 1.0:
+                        row_f = local_p * rows
+                        r_lo = min(rows - 1, int(row_f))
+                        frac = row_f - r_lo
+                        c_lo = b_path[r_lo]
+                        c_hi = b_path[r_lo + 1]
+                        x_lo = cx - (r_lo * peg_dx) / 2.0 + c_lo * peg_dx
+                        x_hi = cx - ((r_lo + 1) * peg_dx) / 2.0 + c_hi * peg_dx
+                        bx = int(x_lo + frac * (x_hi - x_lo))
+                        by = int(
+                            peg_top_y
+                            + (r_lo + frac) * peg_dy
+                            - math.sin(frac * math.pi) * (peg_dy * 0.28)
+                        )
+                        draw.ellipse(
+                            [bx - ball_r, by - ball_r, bx + ball_r, by + ball_r],
+                            fill=(250, 204, 21),
+                        )
 
-            # Grow histogram bins live (all uniform blue — no spoiler highlight!)
-            for i, count in enumerate(bins):
-                bx0 = int(chart_x0 + i * bin_step + 2)
-                bh = int((count * sim_p / max_bin) * chart_h)
-                draw.rectangle([bx0, chart_y1 - bh, bx0 + bar_w, chart_y1], fill=(59, 130, 246))
-        else:
-            metric_line = (
-                f"{center_pct:.1f}% ({copy['balls_word']}: {bins[center_idx]:,}/{balls:,})"
-            )
-            _draw_beat_reveal(
-                draw,
-                width=width,
-                height=height,
-                lang=lang,
-                answer_label=copy["answer_label"],
-                metric_line=metric_line,
-                explanation=copy["explanation"],
-                recorded_texts=reveal_texts,
-            )
+                # Grow histogram bins live (all uniform blue — no spoiler highlight!)
+                for i, count in enumerate(bins):
+                    bx0 = int(chart_x0 + i * bin_step + 2)
+                    bh = int((count * sim_p / max_bin) * chart_h)
+                    draw.rectangle([bx0, chart_y1 - bh, bx0 + bar_w, chart_y1], fill=(59, 130, 246))
+            else:
+                metric_line = (
+                    f"{center_pct:.1f}% ({copy['balls_word']}: {bins[center_idx]:,}/{balls:,})"
+                )
+                _draw_beat_reveal(
+                    draw,
+                    width=width,
+                    height=height,
+                    lang=lang,
+                    answer_label=copy["answer_label"],
+                    metric_line=metric_line,
+                    explanation=copy["explanation"],
+                    recorded_texts=reveal_texts,
+                )
 
-        frames.append(img)
+            yield img
 
+    sha256, actual_dur = _encode_frame_stream_to_mp4(
+        _iter_frames(), video_path, width=width, height=height, fps=fps
+    )
     proof = {
         "template": "p3_galton",
         "language": lang,
@@ -582,10 +595,6 @@ def render_p3_galton(
         "reveal_texts": sorted(reveal_texts),
     }
     proof_path.write_text(json.dumps(proof, ensure_ascii=False, indent=2), encoding="utf-8")
-
-    sha256, actual_dur = _encode_frames_to_mp4(
-        frames, video_path, width=width, height=height, fps=fps
-    )
     return {
         "duration_s": actual_dur,
         "content_sha256": sha256,
@@ -646,126 +655,133 @@ def render_a1_binary_search(
     t_choices_end = duration_s * (8.0 / 34.0)
     t_sim_end = duration_s * (29.0 / 34.0)
 
-    frames: list[Image.Image] = []
-    for f_idx in range(total_frames):
-        t_sec = f_idx / max(1, fps)
-        img = Image.new("RGB", (width, height), (11, 15, 25))
-        draw = ImageDraw.Draw(img)
+    def _iter_frames() -> Iterable[Image.Image]:
+        for f_idx in range(total_frames):
+            t_sec = f_idx / max(1, fps)
+            img = Image.new("RGB", (width, height), (11, 15, 25))
+            draw = ImageDraw.Draw(img)
 
-        if t_sec < t_hook_end:
-            _draw_beat_hook(
-                draw,
-                width=width,
-                height=height,
-                lang=lang,
-                title=copy["title"],
-                hook=copy["hook"],
-                recorded_texts=pre_reveal_texts,
-            )
-        elif t_sec < t_choices_end:
-            p_ch = (t_sec - t_hook_end) / max(0.01, t_choices_end - t_hook_end)
-            rem = max(1, int(math.ceil((1.0 - p_ch) * 5.0)))
-            _draw_beat_choices(
-                draw,
-                width=width,
-                height=height,
-                lang=lang,
-                title=copy["title"],
-                choices=copy["choices"],
-                countdown_label=copy["countdown_label"],
-                remaining_s=rem,
-                progress=p_ch,
-                recorded_texts=pre_reveal_texts,
-            )
-        elif t_sec < t_sim_end:
-            sim_p = min(1.0, (t_sec - t_choices_end) / max(0.01, t_sim_end - t_choices_end))
-            # Advance through steps 0..len(trace)-1; do not reveal final total until Beat 4
-            s_idx = min(len(trace) - 1, int(sim_p * len(trace)))
-            cur = trace[s_idx]
+            if t_sec < t_hook_end:
+                _draw_beat_hook(
+                    draw,
+                    width=width,
+                    height=height,
+                    lang=lang,
+                    title=copy["title"],
+                    hook=copy["hook"],
+                    recorded_texts=pre_reveal_texts,
+                )
+            elif t_sec < t_choices_end:
+                p_ch = (t_sec - t_hook_end) / max(0.01, t_choices_end - t_hook_end)
+                rem = max(1, int(math.ceil((1.0 - p_ch) * 5.0)))
+                _draw_beat_choices(
+                    draw,
+                    width=width,
+                    height=height,
+                    lang=lang,
+                    title=copy["title"],
+                    choices=copy["choices"],
+                    countdown_label=copy["countdown_label"],
+                    remaining_s=rem,
+                    progress=p_ch,
+                    recorded_texts=pre_reveal_texts,
+                )
+            elif t_sec < t_sim_end:
+                sim_p = min(1.0, (t_sec - t_choices_end) / max(0.01, t_sim_end - t_choices_end))
+                # Advance through steps 0..len(trace)-1; do not reveal final total until Beat 4
+                s_idx = min(len(trace) - 1, int(sim_p * len(trace)))
+                cur = trace[s_idx]
 
-            sim_hdr = copy["title"]
-            target_lbl = f"Target #{target:,}" if lang == "en" else f"目標 #{target:,}"
-            guess_lbl = f"{copy['guess_word']} #{cur['step']}: {cur['mid']:,}"
-            hint_lbl = (
-                copy["found"]
-                if cur["hint"] == "found"
-                else (copy["too_high"] if cur["hint"] == "high" else copy["too_low"])
-            )
-            range_lbl = f"[{cur['lo']:,} .. {cur['hi']:,}]"
-            lin_checked = max(1, int(sim_p * min(n, target)))
-            lin_lbl = f"{copy['linear_word']}: {lin_checked:,}"
-            pre_reveal_texts.update({sim_hdr, target_lbl, guess_lbl, hint_lbl, range_lbl, lin_lbl})
+                sim_hdr = copy["title"]
+                target_lbl = f"Target #{target:,}" if lang == "en" else f"目標 #{target:,}"
+                guess_lbl = f"{copy['guess_word']} #{cur['step']}: {cur['mid']:,}"
+                hint_lbl = (
+                    copy["found"]
+                    if cur["hint"] == "found"
+                    else (copy["too_high"] if cur["hint"] == "high" else copy["too_low"])
+                )
+                range_lbl = f"[{cur['lo']:,} .. {cur['hi']:,}]"
+                lin_checked = max(1, int(sim_p * min(n, target)))
+                lin_lbl = f"{copy['linear_word']}: {lin_checked:,}"
+                pre_reveal_texts.update(
+                    {sim_hdr, target_lbl, guess_lbl, hint_lbl, range_lbl, lin_lbl}
+                )
 
-            draw.text((cx, sy0 + 20), sim_hdr, fill=(248, 250, 252), font=f_hdr, anchor="mm")
-            draw.text((cx, sy0 + 58), target_lbl, fill=(56, 189, 248), font=f_sub, anchor="mm")
+                draw.text((cx, sy0 + 20), sim_hdr, fill=(248, 250, 252), font=f_hdr, anchor="mm")
+                draw.text((cx, sy0 + 58), target_lbl, fill=(56, 189, 248), font=f_sub, anchor="mm")
 
-            bar_x0, bar_x1 = sx0 + 20, sx1 - 20
-            bar_y0 = sy0 + int((sy1 - sy0) * 0.28)
-            bar_h = max(24, height // 44)
-            draw.rectangle([bar_x0, bar_y0, bar_x1, bar_y0 + bar_h], fill=(30, 41, 59))
-            span_x0 = bar_x0 + int((cur["lo"] / n) * (bar_x1 - bar_x0))
-            span_x1 = max(span_x0 + 6, bar_x0 + int((cur["hi"] / n) * (bar_x1 - bar_x0)))
-            draw.rectangle([span_x0, bar_y0, span_x1, bar_y0 + bar_h], fill=(16, 185, 129))
-            mid_x = bar_x0 + int((cur["mid"] / n) * (bar_x1 - bar_x0))
-            draw.line(
-                [(mid_x, bar_y0 - 8), (mid_x, bar_y0 + bar_h + 8)], fill=(250, 204, 21), width=4
-            )
+                bar_x0, bar_x1 = sx0 + 20, sx1 - 20
+                bar_y0 = sy0 + int((sy1 - sy0) * 0.28)
+                bar_h = max(24, height // 44)
+                draw.rectangle([bar_x0, bar_y0, bar_x1, bar_y0 + bar_h], fill=(30, 41, 59))
+                span_x0 = bar_x0 + int((cur["lo"] / n) * (bar_x1 - bar_x0))
+                span_x1 = max(span_x0 + 6, bar_x0 + int((cur["hi"] / n) * (bar_x1 - bar_x0)))
+                draw.rectangle([span_x0, bar_y0, span_x1, bar_y0 + bar_h], fill=(16, 185, 129))
+                mid_x = bar_x0 + int((cur["mid"] / n) * (bar_x1 - bar_x0))
+                draw.line(
+                    [(mid_x, bar_y0 - 8), (mid_x, bar_y0 + bar_h + 8)],
+                    fill=(250, 204, 21),
+                    width=4,
+                )
 
-            draw.text(
-                (cx, sy0 + int((sy1 - sy0) * 0.48)),
-                guess_lbl,
-                fill=(250, 204, 21),
-                font=f_guess,
-                anchor="mm",
-            )
-            draw.text(
-                (cx, sy0 + int((sy1 - sy0) * 0.56)),
-                hint_lbl,
-                fill=(16, 185, 129),
-                font=f_hdr,
-                anchor="mm",
-            )
-            draw.text(
-                (cx, sy0 + int((sy1 - sy0) * 0.64)),
-                range_lbl,
-                fill=(148, 163, 184),
-                font=f_sub,
-                anchor="mm",
-            )
+                draw.text(
+                    (cx, sy0 + int((sy1 - sy0) * 0.48)),
+                    guess_lbl,
+                    fill=(250, 204, 21),
+                    font=f_guess,
+                    anchor="mm",
+                )
+                draw.text(
+                    (cx, sy0 + int((sy1 - sy0) * 0.56)),
+                    hint_lbl,
+                    fill=(16, 185, 129),
+                    font=f_hdr,
+                    anchor="mm",
+                )
+                draw.text(
+                    (cx, sy0 + int((sy1 - sy0) * 0.64)),
+                    range_lbl,
+                    fill=(148, 163, 184),
+                    font=f_sub,
+                    anchor="mm",
+                )
 
-            # Linear scan comparison bar
-            lin_y0 = sy0 + int((sy1 - sy0) * 0.78)
-            draw.rectangle(
-                [bar_x0, lin_y0, bar_x1, lin_y0 + max(14, bar_h // 2)], fill=(30, 41, 59)
-            )
-            lin_x1 = bar_x0 + max(4, int((lin_checked / n) * (bar_x1 - bar_x0)))
-            draw.rectangle(
-                [bar_x0, lin_y0, lin_x1, lin_y0 + max(14, bar_h // 2)], fill=(248, 113, 113)
-            )
-            draw.text(
-                (cx, lin_y0 + max(28, height // 55)),
-                lin_lbl,
-                fill=(248, 113, 113),
-                font=f_sub,
-                anchor="mm",
-            )
-        else:
-            metric_line = (
-                f"{rendered_labels['binary_steps']}  vs  {rendered_labels['linear_steps']}"
-            )
-            _draw_beat_reveal(
-                draw,
-                width=width,
-                height=height,
-                lang=lang,
-                answer_label=copy["answer_label"],
-                metric_line=metric_line,
-                explanation=copy["explanation"],
-                recorded_texts=reveal_texts,
-            )
+                # Linear scan comparison bar
+                lin_y0 = sy0 + int((sy1 - sy0) * 0.78)
+                draw.rectangle(
+                    [bar_x0, lin_y0, bar_x1, lin_y0 + max(14, bar_h // 2)], fill=(30, 41, 59)
+                )
+                lin_x1 = bar_x0 + max(4, int((lin_checked / n) * (bar_x1 - bar_x0)))
+                draw.rectangle(
+                    [bar_x0, lin_y0, lin_x1, lin_y0 + max(14, bar_h // 2)], fill=(248, 113, 113)
+                )
+                draw.text(
+                    (cx, lin_y0 + max(28, height // 55)),
+                    lin_lbl,
+                    fill=(248, 113, 113),
+                    font=f_sub,
+                    anchor="mm",
+                )
+            else:
+                metric_line = (
+                    f"{rendered_labels['binary_steps']}  vs  {rendered_labels['linear_steps']}"
+                )
+                _draw_beat_reveal(
+                    draw,
+                    width=width,
+                    height=height,
+                    lang=lang,
+                    answer_label=copy["answer_label"],
+                    metric_line=metric_line,
+                    explanation=copy["explanation"],
+                    recorded_texts=reveal_texts,
+                )
 
-        frames.append(img)
+            yield img
 
+    sha256, actual_dur = _encode_frame_stream_to_mp4(
+        _iter_frames(), video_path, width=width, height=height, fps=fps
+    )
     proof = {
         "template": "a1_binary_search",
         "language": lang,
@@ -781,10 +797,6 @@ def render_a1_binary_search(
         "reveal_texts": sorted(reveal_texts),
     }
     proof_path.write_text(json.dumps(proof, ensure_ascii=False, indent=2), encoding="utf-8")
-
-    sha256, actual_dur = _encode_frames_to_mp4(
-        frames, video_path, width=width, height=height, fps=fps
-    )
     return {
         "duration_s": actual_dur,
         "content_sha256": sha256,
@@ -870,123 +882,129 @@ def render_v1_brachistochrone(
         for i in range(41)
     ]
 
-    frames: list[Image.Image] = []
-    for f_idx in range(total_frames):
-        t_sec = f_idx / max(1, fps)
-        img = Image.new("RGB", (width, height), (12, 16, 28))
-        draw = ImageDraw.Draw(img)
+    def _iter_frames() -> Iterable[Image.Image]:
+        for f_idx in range(total_frames):
+            t_sec = f_idx / max(1, fps)
+            img = Image.new("RGB", (width, height), (12, 16, 28))
+            draw = ImageDraw.Draw(img)
 
-        if t_sec < t_hook_end:
-            _draw_beat_hook(
-                draw,
-                width=width,
-                height=height,
-                lang=lang,
-                title=copy["title"],
-                hook=copy["hook"],
-                recorded_texts=pre_reveal_texts,
-            )
-        elif t_sec < t_choices_end:
-            p_ch = (t_sec - t_hook_end) / max(0.01, t_choices_end - t_hook_end)
-            rem = max(1, int(math.ceil((1.0 - p_ch) * 5.0)))
-            _draw_beat_choices(
-                draw,
-                width=width,
-                height=height,
-                lang=lang,
-                title=copy["title"],
-                choices=copy["choices"],
-                countdown_label=copy["countdown_label"],
-                remaining_s=rem,
-                progress=p_ch,
-                recorded_texts=pre_reveal_texts,
-            )
-        elif t_sec < t_sim_end:
-            sim_p = min(1.0, (t_sec - t_choices_end) / max(0.01, t_sim_end - t_choices_end))
-            # Cap live clock just below final values so exact finish times stay unspoiled
-            t_sim = sim_p * straight_time_s
-            clock_val = round(min(straight_time_s - 0.02, t_sim), 2)
-            if abs(clock_val - cycloid_time_s) < 0.015:
-                clock_val = round(cycloid_time_s - 0.02, 2)
-            clock_txt = f"t = {clock_val:.2f}s"
-            slow_txt = copy["slow_motion"]
-            sim_hdr = copy["title"]
-            pre_reveal_texts.update({slow_txt, sim_hdr, clock_txt})
+            if t_sec < t_hook_end:
+                _draw_beat_hook(
+                    draw,
+                    width=width,
+                    height=height,
+                    lang=lang,
+                    title=copy["title"],
+                    hook=copy["hook"],
+                    recorded_texts=pre_reveal_texts,
+                )
+            elif t_sec < t_choices_end:
+                p_ch = (t_sec - t_hook_end) / max(0.01, t_choices_end - t_hook_end)
+                rem = max(1, int(math.ceil((1.0 - p_ch) * 5.0)))
+                _draw_beat_choices(
+                    draw,
+                    width=width,
+                    height=height,
+                    lang=lang,
+                    title=copy["title"],
+                    choices=copy["choices"],
+                    countdown_label=copy["countdown_label"],
+                    remaining_s=rem,
+                    progress=p_ch,
+                    recorded_texts=pre_reveal_texts,
+                )
+            elif t_sec < t_sim_end:
+                sim_p = min(1.0, (t_sec - t_choices_end) / max(0.01, t_sim_end - t_choices_end))
+                # Cap live clock just below final values so exact finish times stay unspoiled
+                t_sim = sim_p * straight_time_s
+                clock_val = round(min(straight_time_s - 0.02, t_sim), 2)
+                if abs(clock_val - cycloid_time_s) < 0.015:
+                    clock_val = round(cycloid_time_s - 0.02, 2)
+                clock_txt = f"t = {clock_val:.2f}s"
+                slow_txt = copy["slow_motion"]
+                sim_hdr = copy["title"]
+                pre_reveal_texts.update({slow_txt, sim_hdr, clock_txt})
 
-            draw.rounded_rectangle(
-                [
-                    sx0 + 16,
-                    sy0 + 12,
-                    sx0 + 16 + max(140, width // 3),
-                    sy0 + 12 + max(32, height // 40),
-                ],
-                radius=14,
-                fill=(124, 45, 18),
-            )
-            draw.text(
-                (sx0 + 16 + max(70, width // 6), sy0 + 12 + max(16, height // 80)),
-                slow_txt,
-                fill=(254, 215, 170),
-                font=f_sub,
-                anchor="mm",
-            )
-            draw.text(
-                (cx, sy0 + int((sy1 - sy0) * 0.11)),
-                sim_hdr,
-                fill=(248, 250, 252),
-                font=f_hdr,
-                anchor="mm",
-            )
-            draw.text(
-                (cx, sy0 + int((sy1 - sy0) * 0.18)),
-                clock_txt,
-                fill=(250, 204, 21),
-                font=f_clock,
-                anchor="mm",
-            )
+                draw.rounded_rectangle(
+                    [
+                        sx0 + 16,
+                        sy0 + 12,
+                        sx0 + 16 + max(140, width // 3),
+                        sy0 + 12 + max(32, height // 40),
+                    ],
+                    radius=14,
+                    fill=(124, 45, 18),
+                )
+                draw.text(
+                    (sx0 + 16 + max(70, width // 6), sy0 + 12 + max(16, height // 80)),
+                    slow_txt,
+                    fill=(254, 215, 170),
+                    font=f_sub,
+                    anchor="mm",
+                )
+                draw.text(
+                    (cx, sy0 + int((sy1 - sy0) * 0.11)),
+                    sim_hdr,
+                    fill=(248, 250, 252),
+                    font=f_hdr,
+                    anchor="mm",
+                )
+                draw.text(
+                    (cx, sy0 + int((sy1 - sy0) * 0.18)),
+                    clock_txt,
+                    fill=(250, 204, 21),
+                    font=f_clock,
+                    anchor="mm",
+                )
 
-            # Draw 3 ramps
-            draw.line([(x0, y0), (x1, y1)], fill=(248, 113, 113), width=4)
-            draw.line(steep_pts, fill=(56, 189, 248), width=4)
-            draw.line(cyc_pts, fill=(16, 185, 129), width=5)
+                # Draw 3 ramps
+                draw.line([(x0, y0), (x1, y1)], fill=(248, 113, 113), width=4)
+                draw.line(steep_pts, fill=(56, 189, 248), width=4)
+                draw.line(cyc_pts, fill=(16, 185, 129), width=5)
 
-            ball_r = max(6, width // 90)
-            p_str = min(1.0, (t_sim / max(0.01, straight_time_s)) ** 2)
-            sx = int(x0 + p_str * (x1 - x0))
-            sy = int(y0 + p_str * (y1 - y0))
-            draw.ellipse([sx - ball_r, sy - ball_r, sx + ball_r, sy + ball_r], fill=(248, 113, 113))
+                ball_r = max(6, width // 90)
+                p_str = min(1.0, (t_sim / max(0.01, straight_time_s)) ** 2)
+                sx = int(x0 + p_str * (x1 - x0))
+                sy = int(y0 + p_str * (y1 - y0))
+                draw.ellipse(
+                    [sx - ball_r, sy - ball_r, sx + ball_r, sy + ball_r], fill=(248, 113, 113)
+                )
 
-            p_steep = min(1.0, (t_sim / max(0.01, straight_time_s * 0.92)) ** 1.6)
-            st_idx = min(len(steep_pts) - 1, int(p_steep * (len(steep_pts) - 1)))
-            stx, sty = steep_pts[st_idx]
-            draw.ellipse(
-                [stx - ball_r, sty - ball_r, stx + ball_r, sty + ball_r], fill=(56, 189, 248)
-            )
+                p_steep = min(1.0, (t_sim / max(0.01, straight_time_s * 0.92)) ** 1.6)
+                st_idx = min(len(steep_pts) - 1, int(p_steep * (len(steep_pts) - 1)))
+                stx, sty = steep_pts[st_idx]
+                draw.ellipse(
+                    [stx - ball_r, sty - ball_r, stx + ball_r, sty + ball_r], fill=(56, 189, 248)
+                )
 
-            p_cyc = min(1.0, t_sim / max(0.01, cycloid_time_s))
-            c_idx = min(len(cyc_pts) - 1, int(p_cyc * (len(cyc_pts) - 1)))
-            cx_b, cy_b = cyc_pts[c_idx]
-            draw.ellipse(
-                [cx_b - ball_r, cy_b - ball_r, cx_b + ball_r, cy_b + ball_r], fill=(16, 185, 129)
-            )
-        else:
-            metric_line = (
-                f"{copy['cycloid_word']}: {rendered_labels['cycloid_time']}  vs  "
-                f"{copy['straight_word']}: {rendered_labels['straight_time']}"
-            )
-            _draw_beat_reveal(
-                draw,
-                width=width,
-                height=height,
-                lang=lang,
-                answer_label=copy["answer_label"],
-                metric_line=metric_line,
-                explanation=copy["explanation"],
-                recorded_texts=reveal_texts,
-            )
+                p_cyc = min(1.0, t_sim / max(0.01, cycloid_time_s))
+                c_idx = min(len(cyc_pts) - 1, int(p_cyc * (len(cyc_pts) - 1)))
+                cx_b, cy_b = cyc_pts[c_idx]
+                draw.ellipse(
+                    [cx_b - ball_r, cy_b - ball_r, cx_b + ball_r, cy_b + ball_r],
+                    fill=(16, 185, 129),
+                )
+            else:
+                metric_line = (
+                    f"{copy['cycloid_word']}: {rendered_labels['cycloid_time']}  vs  "
+                    f"{copy['straight_word']}: {rendered_labels['straight_time']}"
+                )
+                _draw_beat_reveal(
+                    draw,
+                    width=width,
+                    height=height,
+                    lang=lang,
+                    answer_label=copy["answer_label"],
+                    metric_line=metric_line,
+                    explanation=copy["explanation"],
+                    recorded_texts=reveal_texts,
+                )
 
-        frames.append(img)
+            yield img
 
+    sha256, actual_dur = _encode_frame_stream_to_mp4(
+        _iter_frames(), video_path, width=width, height=height, fps=fps
+    )
     proof = {
         "template": "v1_brachistochrone",
         "language": lang,
@@ -1001,10 +1019,6 @@ def render_v1_brachistochrone(
         "reveal_texts": sorted(reveal_texts),
     }
     proof_path.write_text(json.dumps(proof, ensure_ascii=False, indent=2), encoding="utf-8")
-
-    sha256, actual_dur = _encode_frames_to_mp4(
-        frames, video_path, width=width, height=height, fps=fps
-    )
     return {
         "duration_s": actual_dur,
         "content_sha256": sha256,
