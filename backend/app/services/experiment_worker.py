@@ -1,0 +1,313 @@
+"""Mode-isolated ProductionEngine handlers for the Experiment Pipeline (OR-06)."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.core.config import get_settings
+from app.core.db import SessionLocal
+from app.models import (
+    Channel,
+    CreativeIdea,
+    EditorialAudit,
+    Job,
+    JobMode,
+    JobStatus,
+    JobStep,
+    Output,
+    OutputStatus,
+    ProductionProject,
+    ProjectStatus,
+)
+from app.render.experiment_engine import render_experiment_video
+from app.services.mcn import compute_next_golden_slot
+from app.services.production_engine import (
+    ProductionEngine,
+    ProductionState,
+    transition_job_state,
+)
+from app.services.research_brain import check_creative_duplicate
+from app.services.studio_publish import (
+    publish_project_output_idempotent,
+    verify_output_file_sha256,
+)
+
+
+def _get_job_meta(session: Session, job_id: int) -> dict[str, Any]:
+    """Aggregate checkpoint metadata stored in JobStep payloads for a job."""
+    steps = session.scalars(
+        select(JobStep).where(JobStep.job_id == job_id).order_by(JobStep.id.asc())
+    ).all()
+    meta: dict[str, Any] = {}
+    for st in steps:
+        if isinstance(st.payload_json, dict):
+            meta.update(st.payload_json)
+    return meta
+
+
+def enqueue_experiment_job(
+    session: Session,
+    *,
+    channel_id: int,
+    idea_id: int,
+    seed: int = 101,
+    idempotency_key: str | None = None,
+) -> Job:
+    """Create a mode='experiment_pipeline' Job seeded with idea_id and seed."""
+    now = datetime.utcnow()
+    job = Job(
+        channel_id=channel_id,
+        mode=JobMode.EXPERIMENT_PIPELINE.value,
+        status=JobStatus.QUEUED.value,
+        step_state=ProductionState.PLANNED.value,
+        idempotency_key=idempotency_key,
+    )
+    session.add(job)
+    session.flush()
+    session.add(
+        JobStep(
+            job_id=job.id,
+            step_name="enqueue",
+            status="completed",
+            attempt=1,
+            payload_json={"idea_id": idea_id, "seed": seed, "channel_id": channel_id},
+            started_at=now,
+            finished_at=now,
+        )
+    )
+    session.commit()
+    session.refresh(job)
+    return job
+
+
+def advance_approved_experiment_job(session: Session, project_id: int) -> Job | None:
+    """Advance an experiment_pipeline Job parked at awaiting_review to approved."""
+    steps = session.scalars(
+        select(JobStep).where(JobStep.step_name == "planned").order_by(JobStep.id.desc())
+    ).all()
+    target_job_id: int | None = None
+    for st in steps:
+        if isinstance(st.payload_json, dict) and st.payload_json.get("project_id") == project_id:
+            target_job_id = st.job_id
+            break
+    if target_job_id is None:
+        return None
+    job = session.get(Job, target_job_id)
+    if (
+        job is None
+        or job.mode != JobMode.EXPERIMENT_PIPELINE.value
+        or job.step_state != ProductionState.AWAITING_REVIEW.value
+    ):
+        return None
+    transition_job_state(session, job, ProductionState.APPROVED)
+    session.commit()
+    session.refresh(job)
+    return job
+
+
+def build_experiment_worker(
+    *,
+    session_factory: sessionmaker[Session] = SessionLocal,
+    worker_id: str | None = None,
+    lock_path: Path | str | None = None,
+    output_root: Path | None = None,
+) -> ProductionEngine:
+    """Build a ProductionEngine isolated to mode='experiment_pipeline'."""
+    engine = ProductionEngine(
+        session_factory=session_factory,
+        worker_id=worker_id,
+        lock_path=lock_path,
+        allowed_modes={JobMode.EXPERIMENT_PIPELINE.value},
+    )
+
+    def handle_planned(session: Session, job: Job) -> ProductionState:
+        meta = _get_job_meta(session, job.id)
+        idea_id = int(meta["idea_id"])
+        seed = int(meta.get("seed", 101))
+        idea = session.get(CreativeIdea, idea_id)
+        if idea is None:
+            raise RuntimeError(f"CreativeIdea {idea_id} not found")
+
+        existing_pid = meta.get("project_id")
+        proj = session.get(ProductionProject, int(existing_pid)) if existing_pid else None
+        if proj is None:
+            spec = dict(idea.simulation_spec_json or {})
+            check_creative_duplicate(
+                session,
+                job.channel_id,
+                title=idea.title,
+                mode=str(spec.get("template") or ""),
+                raise_on_duplicate=True,
+            )
+            proj = ProductionProject(
+                channel_id=job.channel_id,
+                title=idea.title[:200],
+                pillar=idea.pillar,
+                status=ProjectStatus.SCRIPTING.value,
+                brief_json={
+                    "idea_id": idea.id,
+                    "seed": seed,
+                    "simulation_spec": spec,
+                },
+                script_json={
+                    "hook": idea.hook_question,
+                    "explanation": idea.hypothesis,
+                    "choices": list(spec.get("choices") or []),
+                    "answer": str(spec.get("answer") or ""),
+                },
+                social_package={
+                    "youtube": {
+                        "title": idea.title[:100],
+                        "caption": f"{idea.hook_question}\n\n{idea.hypothesis}".strip(),
+                        "hashtags": [idea.pillar, "shorts"],
+                    }
+                },
+            )
+            session.add(proj)
+            session.flush()
+            session.add(
+                JobStep(
+                    job_id=job.id,
+                    step_name="planned",
+                    status="completed",
+                    attempt=1,
+                    payload_json={"project_id": proj.id, "idea_id": idea.id, "seed": seed},
+                )
+            )
+            session.commit()
+        return ProductionState.SCRIPTED
+
+    def handle_scripted(session: Session, job: Job) -> ProductionState:
+        meta = _get_job_meta(session, job.id)
+        proj = session.get(ProductionProject, int(meta["project_id"]))
+        if proj is None:
+            raise RuntimeError("Missing ProductionProject for scripted job")
+
+        if proj.output_id:
+            existing_out = session.get(Output, proj.output_id)
+            if existing_out and existing_out.path and Path(existing_out.path).is_file():
+                return ProductionState.RENDERED
+
+        brief = dict(proj.brief_json or {})
+        seed = int(brief.get("seed", meta.get("seed", 101)))
+        spec = dict(brief.get("simulation_spec") or {})
+        base_out = output_root or Path(get_settings().out_dir)
+        render_dir = base_out / f"exp_job_{job.id}"
+        res = render_experiment_video(spec, seed=seed, output_dir=render_dir)
+
+        out = Output(
+            job_id=job.id,
+            channel_id=job.channel_id,
+            path=str(res.video_path),
+            caption_text=proj.title,
+            hashtags=[proj.pillar, "shorts"],
+            duration_s=res.duration_s,
+            seed=seed,
+            content_sha256=res.content_sha256,
+            status=OutputStatus.DRAFT.value,
+            social_package=proj.social_package or {},
+        )
+        session.add(out)
+        session.flush()
+        proj.output_id = out.id
+        proj.status = ProjectStatus.QA_CHECKING.value
+        session.commit()
+        return ProductionState.RENDERED
+
+    def handle_rendered(session: Session, job: Job) -> ProductionState:
+        meta = _get_job_meta(session, job.id)
+        proj = session.get(ProductionProject, int(meta["project_id"]))
+        if proj is None or not proj.output_id:
+            raise RuntimeError("Missing project or output for QA")
+        out = session.get(Output, proj.output_id)
+        if out is None:
+            raise RuntimeError(f"Output {proj.output_id} not found")
+
+        verify_output_file_sha256(out)
+        proof_file = Path(out.path).parent / "proof.json"
+        if not proof_file.is_file():
+            raise RuntimeError(f"Missing proof.json beside {out.path}")
+
+        # Fail-closed: NEVER auto-mark 'passed' with score 100
+        session.add(
+            EditorialAudit(
+                project_id=proj.id,
+                stage="experiment_qa",
+                topic_score=0,
+                rpm_score=0,
+                safety_score=0,
+                policy_flags=["awaiting_human_review"],
+                decision="needs_review",
+                reasoning="Đã kiểm proof.json và SHA-256; chờ người duyệt.",
+            )
+        )
+        proj.qa_report = {
+            "passed": True,
+            "proof_verified": True,
+            "editorial_decision": "needs_review",
+        }
+        session.commit()
+        return ProductionState.QA_PASSED
+
+    def handle_qa_passed(session: Session, job: Job) -> ProductionState:
+        meta = _get_job_meta(session, job.id)
+        proj = session.get(ProductionProject, int(meta["project_id"]))
+        if proj is None:
+            raise RuntimeError("Missing project for awaiting_review transition")
+        proj.status = ProjectStatus.AWAITING_REVIEW.value
+        session.commit()
+        return ProductionState.AWAITING_REVIEW
+
+    def handle_approved(session: Session, job: Job) -> ProductionState:
+        meta = _get_job_meta(session, job.id)
+        proj = session.get(ProductionProject, int(meta["project_id"]))
+        if proj is None or proj.status != ProjectStatus.APPROVED.value:
+            raise RuntimeError("Project is not in approved state")
+        out = session.get(Output, proj.output_id) if proj.output_id else None
+        if out is None:
+            raise RuntimeError("Approved project has no Output")
+        verify_output_file_sha256(out)
+        return ProductionState.UPLOADING
+
+    def handle_uploading(session: Session, job: Job) -> ProductionState:
+        meta = _get_job_meta(session, job.id)
+        proj = session.get(ProductionProject, int(meta["project_id"]))
+        ch = session.get(Channel, job.channel_id)
+        out = session.get(Output, proj.output_id) if (proj and proj.output_id) else None
+        if proj is None or ch is None or out is None:
+            raise RuntimeError("Missing project/channel/output for upload")
+
+        yt_meta = (proj.social_package or {}).get("youtube") or {}
+        scheduled_dt = compute_next_golden_slot(
+            ch.timezone,
+            buffer_hours=get_settings().scheduled_buffer_hours,
+        )
+        rec = publish_project_output_idempotent(
+            session=session,
+            project=proj,
+            channel=ch,
+            output=out,
+            title=str(yt_meta.get("title") or proj.title),
+            description=str(yt_meta.get("caption") or out.caption_text or ""),
+            tags=list(yt_meta.get("hashtags") or out.hashtags or []),
+            scheduled_dt=scheduled_dt,
+            dry_run=False,
+        )
+        if rec.status == "scheduled":
+            return ProductionState.SCHEDULED
+        if rec.status == "needs_reconcile":
+            return ProductionState.NEEDS_RECONCILE
+        raise RuntimeError(f"Upload did not schedule cleanly: status={rec.status} err={rec.error}")
+
+    engine.register_handler(ProductionState.PLANNED, handle_planned)
+    engine.register_handler(ProductionState.SCRIPTED, handle_scripted)
+    engine.register_handler(ProductionState.RENDERED, handle_rendered)
+    engine.register_handler(ProductionState.QA_PASSED, handle_qa_passed)
+    engine.register_handler(ProductionState.APPROVED, handle_approved)
+    engine.register_handler(ProductionState.UPLOADING, handle_uploading)
+    return engine
