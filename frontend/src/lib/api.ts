@@ -36,20 +36,21 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+export function withApiKeyHeaders(init?: RequestInit): RequestInit | undefined {
   const apiKey = getOrbitReelApiKey()
-  let requestInit = init
-  if (apiKey) {
-    const headers = new Headers(init?.headers)
-    if (!headers.has('X-API-Key')) {
-      headers.set('X-API-Key', apiKey)
-    }
-    requestInit = {
-      ...init,
-      headers,
-    }
+  if (!apiKey) return init
+  const headers = new Headers(init?.headers)
+  if (!headers.has('X-API-Key')) {
+    headers.set('X-API-Key', apiKey)
   }
-  const res = await fetch(BASE + path, requestInit)
+  return {
+    ...init,
+    headers,
+  }
+}
+
+export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(BASE + path, withApiKeyHeaders(init))
   if (!res.ok) {
     throw new ApiError(res.status, await res.text())
   }
@@ -1477,7 +1478,7 @@ export const getProjectExportBundleUrl = (projectId: number) =>
   `${BASE}/commerce/projects/${projectId}/export-bundle`
 
 export async function downloadProjectExportBundle(projectId: number): Promise<string> {
-  const res = await fetch(getProjectExportBundleUrl(projectId), { method: 'POST' })
+  const res = await fetch(getProjectExportBundleUrl(projectId), withApiKeyHeaders({ method: 'POST' }))
   if (!res.ok) {
     throw new ApiError(res.status, await res.text())
   }
