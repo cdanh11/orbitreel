@@ -240,7 +240,10 @@ class YouTubePublisher(SocialPublisherBase):
             return PublishResult(
                 success=False,
                 platform=self.platform,
-                error="Thiếu _session, _project hoặc _channel; mọi đường upload phải qua publish_project_output_idempotent",
+                error=(
+                    "Thiếu _session, _project hoặc _channel; "
+                    "mọi đường upload phải qua publish_project_output_idempotent"
+                ),
             )
 
         from app.services.studio_publish import (
