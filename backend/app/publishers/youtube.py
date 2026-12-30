@@ -302,20 +302,22 @@ def _find_existing_publish_record(
     channel_id: int,
     content_sha256: str,
     session: Session | None = None,
+    exclude_record_id: int | None = None,
 ) -> PublishRecord | None:
     """Return existing non-failed/non-simulated PublishRecord for (channel_id, content_sha256)."""
     if not content_sha256 or not hasattr(PublishRecord, "content_sha256"):
         return None
 
     def _query(db: Session) -> PublishRecord | None:
-        return db.scalar(
-            select(PublishRecord).where(
-                PublishRecord.channel_id == channel_id,
-                PublishRecord.platform == "youtube",
-                PublishRecord.content_sha256 == content_sha256,
-                PublishRecord.status.notin_(("failed", "simulated")),
-            )
+        stmt = select(PublishRecord).where(
+            PublishRecord.channel_id == channel_id,
+            PublishRecord.platform == "youtube",
+            PublishRecord.content_sha256 == content_sha256,
+            PublishRecord.status.notin_(("failed", "simulated")),
         )
+        if exclude_record_id is not None:
+            stmt = stmt.where(PublishRecord.id != exclude_record_id)
+        return db.scalar(stmt)
 
     if session is not None:
         return _query(session)
@@ -339,6 +341,7 @@ def upload_scheduled_video(
     contains_synthetic_media: bool = False,
     content_sha256: str | None = None,
     session: Session | None = None,
+    exclude_record_id: int | None = None,
 ) -> PublishResult:
     """Upload a video to YouTube as scheduled private (with publishAt) or simulate in dry_run."""
     publish_at_iso = _to_yt_iso_utc(scheduled_publish_at)
@@ -373,7 +376,12 @@ def upload_scheduled_video(
         )
 
     if resolved_sha256:
-        existing = _find_existing_publish_record(channel.id, resolved_sha256, session=session)
+        existing = _find_existing_publish_record(
+            channel.id,
+            resolved_sha256,
+            session=session,
+            exclude_record_id=exclude_record_id,
+        )
         if existing is not None:
             return PublishResult(
                 success=False,
@@ -383,6 +391,7 @@ def upload_scheduled_video(
                 error=f"Video đã tồn tại trên kênh (content_sha256={resolved_sha256})",
                 raw={
                     "duplicate": True,
+                    "pre_upload_error": True,
                     "existing_record_id": existing.id,
                     "content_sha256": resolved_sha256,
                 },
@@ -394,6 +403,7 @@ def upload_scheduled_video(
             success=False,
             platform="youtube",
             error="Kênh chưa kết nối YouTube OAuth",
+            raw={"pre_upload_error": True},
         )
 
     if not video_path.is_file():
@@ -401,6 +411,7 @@ def upload_scheduled_video(
             success=False,
             platform="youtube",
             error=f"File video không tồn tại: {video_path}",
+            raw={"pre_upload_error": True},
         )
 
     clean_tags = [str(t).lstrip("#").strip() for t in (tags or []) if str(t).strip()][:30]
@@ -484,7 +495,12 @@ def upload_scheduled_video(
         )
     except Exception as exc:
         logger.exception("YouTube upload thất bại cho kênh %s: %s", channel.id, exc)
-        return PublishResult(success=False, platform="youtube", error=str(exc))
+        return PublishResult(
+            success=False,
+            platform="youtube",
+            error=str(exc),
+            raw={"upload_attempted": True},
+        )
 
 
 def sync_channel_metrics(channel: Channel, session: Session) -> ChannelMetricSnapshot:
