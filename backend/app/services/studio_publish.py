@@ -172,6 +172,23 @@ def _assert_project_publishable(
             )
 
 
+def verify_output_file_sha256(output: Output) -> str:
+    """Compute SHA-256 from real file on disk; fail-closed if missing or mismatched."""
+    raw_path = str(getattr(output, "path", "") or "").strip()
+    video_path = Path(raw_path) if raw_path else Path("")
+    if not raw_path or not video_path.is_file():
+        raise FallbackContentPublishError(
+            f"Thiếu file video thành phẩm trên đĩa: {raw_path or '<empty>'}"
+        )
+    actual_sha = _compute_file_sha256(video_path)
+    stored_sha = (getattr(output, "content_sha256", None) or "").strip()
+    if stored_sha and stored_sha != actual_sha:
+        raise FallbackContentPublishError(
+            "File video trên đĩa khác với output.content_sha256 đã lưu; từ chối thao tác"
+        )
+    return actual_sha
+
+
 def publish_project_output_idempotent(
     session: Session,
     *,
@@ -186,12 +203,7 @@ def publish_project_output_idempotent(
     dry_run: bool = False,
 ) -> PublishRecord:
     """Persist PublishRecord BEFORE YouTube insert and enforce content_sha256 idempotency."""
-    video_path = Path(str(getattr(output, "path", "") or ""))
-    resolved_sha256 = (getattr(output, "content_sha256", None) or "").strip() or (
-        _compute_file_sha256(video_path) if video_path.is_file() else None
-    )
-    if resolved_sha256 and not getattr(output, "content_sha256", None):
-        output.content_sha256 = resolved_sha256
+    resolved_sha256 = verify_output_file_sha256(output)
 
     _assert_project_publishable(session, project, resolved_sha256)
 
