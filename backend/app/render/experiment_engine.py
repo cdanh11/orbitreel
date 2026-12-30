@@ -10,6 +10,11 @@ from pydantic import BaseModel, Field
 
 from app.render.algorithm_deep_dive import render_hoare_deep_dive_short
 from app.render.algorithm_race import render_sorting_race_short
+from app.render.experiment_templates import (
+    render_a1_binary_search,
+    render_p3_galton,
+    render_v1_brachistochrone,
+)
 
 
 class ExperimentRenderResult(BaseModel):
@@ -98,6 +103,45 @@ def render_experiment_video(
                 "concept_key": "hoare_quicksort_deep_dive",
                 "mode": "algorithm_deep_dive",
             },
+        )
+
+    if template == "p3_galton":
+        res = render_p3_galton(spec, seed, video_path, proof_path)
+        return ExperimentRenderResult(
+            template=template,
+            seed=seed,
+            video_path=video_path,
+            proof_path=proof_path,
+            duration_s=float(res["duration_s"]),
+            content_sha256=str(res["content_sha256"]),
+            proof=dict(res["proof"]),
+            dna=dict(res["dna"]),
+        )
+
+    if template == "a1_binary_search":
+        res = render_a1_binary_search(spec, seed, video_path, proof_path)
+        return ExperimentRenderResult(
+            template=template,
+            seed=seed,
+            video_path=video_path,
+            proof_path=proof_path,
+            duration_s=float(res["duration_s"]),
+            content_sha256=str(res["content_sha256"]),
+            proof=dict(res["proof"]),
+            dna=dict(res["dna"]),
+        )
+
+    if template == "v1_brachistochrone":
+        res = render_v1_brachistochrone(spec, seed, video_path, proof_path)
+        return ExperimentRenderResult(
+            template=template,
+            seed=seed,
+            video_path=video_path,
+            proof_path=proof_path,
+            duration_s=float(res["duration_s"]),
+            content_sha256=str(res["content_sha256"]),
+            proof=dict(res["proof"]),
+            dna=dict(res["dna"]),
         )
 
     raise ValueError(f"Unsupported experiment template: {template}")
