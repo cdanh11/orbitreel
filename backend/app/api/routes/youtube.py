@@ -6,7 +6,7 @@ import html
 import logging
 import time
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -315,6 +315,61 @@ def publish_project_to_youtube(
     out = PublishQueueItemOut.model_validate(rec)
     out.channel_name = channel.name
     out.market_region = channel.market_region
+    return out
+
+
+class ReconcilePublishRecordRequest(BaseModel):
+    action: Literal["attach_video_id", "confirm_not_uploaded"]
+    remote_video_id: str | None = None
+    target_status: Literal["scheduled", "published"] = "scheduled"
+    reason: str = Field(..., min_length=1, max_length=500)
+
+
+@router.post(
+    "/publish-records/{record_id}/reconcile",
+    response_model=PublishQueueItemOut,
+    dependencies=[Depends(require_api_key)],
+)
+def reconcile_publish_record(
+    record_id: int,
+    payload: ReconcilePublishRecordRequest,
+    session: Session = Depends(get_session),
+) -> PublishQueueItemOut:
+    rec = session.get(PublishRecord, record_id)
+    if rec is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy bản ghi PublishRecord")
+
+    if rec.status not in ("needs_reconcile", "uploading"):
+        raise HTTPException(
+            status_code=422,
+            detail=f"Chỉ đối soát bản ghi đang needs_reconcile/uploading (hiện tại: {rec.status})",
+        )
+
+    reason_clean = payload.reason.strip()
+    if not reason_clean:
+        raise HTTPException(status_code=422, detail="Bắt buộc nhập lý do đối soát")
+
+    if payload.action == "attach_video_id":
+        vid = (payload.remote_video_id or "").strip()
+        if not vid:
+            raise HTTPException(
+                status_code=422,
+                detail="Bắt buộc nhập remote_video_id khi chọn attach_video_id",
+            )
+        rec.remote_video_id = vid
+        rec.remote_url = f"https://www.youtube.com/watch?v={vid}"
+        rec.status = payload.target_status
+        rec.error = None
+    else:
+        rec.status = "failed"
+        rec.error = f"Reconciled not uploaded: {reason_clean}"
+
+    session.commit()
+    session.refresh(rec)
+    ch = session.get(Channel, rec.channel_id)
+    out = PublishQueueItemOut.model_validate(rec)
+    out.channel_name = ch.name if ch else ""
+    out.market_region = ch.market_region if ch else "VN"
     return out
 
 
