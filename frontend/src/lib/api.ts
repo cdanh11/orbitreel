@@ -842,8 +842,12 @@ export const uploadSceneAsset = (projectId: number, sceneId: number, file: File)
   })
 }
 
-export const approveProject = (id: number) =>
-  api<ProductionProject>(`/projects/${id}/approve`, { method: 'POST' })
+export const approveProject = (id: number, reason: string) =>
+  api<ProductionProject>(`/projects/${id}/approve`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason }),
+  })
 
 export const rejectProject = (id: number, reason = '') =>
   api<ProductionProject>(`/projects/${id}/reject`, {
