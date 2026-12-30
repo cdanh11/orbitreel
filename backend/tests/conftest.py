@@ -197,11 +197,9 @@ def _isolate_runtime_environment(
     monkeypatch.setattr(autopilot_12h, "LOCK_PATH", data_dir / "autopilot_12h.lock")
     monkeypatch.setattr(maintenance, "DATA_DIR", data_dir)
 
-    # 3. Block background scheduler/worker daemon threads by default
+    # 3. Block background scheduler/worker daemon threads from app lifespan by default
     monkeypatch.setattr(main, "start_scheduler", lambda: None)
     monkeypatch.setattr(main, "stop_scheduler", lambda: None)
-    monkeypatch.setattr(scheduler, "start_scheduler", lambda: None)
-    monkeypatch.setattr(scheduler, "stop_scheduler", lambda: None)
     if hasattr(studio, "start_studio_worker"):
         monkeypatch.setattr(studio, "start_studio_worker", lambda: None)
     if hasattr(render_thread, "start_worker"):
