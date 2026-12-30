@@ -46,6 +46,7 @@ from app.services.maintenance import get_disk_usage_report
 from app.services.mcn import compute_next_golden_slot
 from app.services.studio_publish import (
     DuplicatePublishError,
+    FallbackContentPublishError,
     publish_project_output_idempotent,
 )
 from app.services.youtube_reconcile import reconcile_channel_uploads
@@ -320,6 +321,8 @@ def publish_project_to_youtube(
             thumbnail_path=output.thumbnail_path,
             dry_run=dry_run,
         )
+    except FallbackContentPublishError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except DuplicatePublishError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
