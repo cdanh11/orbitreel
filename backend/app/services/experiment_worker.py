@@ -25,6 +25,7 @@ from app.models import (
     ProjectStatus,
 )
 from app.render.experiment_engine import render_experiment_video
+from app.render.voice_verified import _measure_mean_volume_db
 from app.services.mcn import compute_next_golden_slot
 from app.services.production_engine import (
     ProductionEngine,
@@ -169,6 +170,7 @@ def build_experiment_worker(
                 "hook": loc_hook,
                 "choices": loc_choices,
                 "explanation": loc_explanation,
+                "voice_enabled": raw_spec.get("voice_enabled", True),
             }
             check_creative_duplicate(
                 session,
@@ -268,6 +270,11 @@ def build_experiment_worker(
         proof_file = Path(out.path).parent / "proof.json"
         if not proof_file.is_file():
             raise RuntimeError(f"Missing proof.json beside {out.path}")
+        mean_db = _measure_mean_volume_db(get_settings().resolve_ffmpeg(), Path(out.path))
+        if mean_db < -35.0:
+            raise RuntimeError(
+                f"Silent video rejected by QA: mean_volume_db={mean_db:.1f} < -35.0 dB"
+            )
 
         # Fail-closed: NEVER auto-mark 'passed' with score 100
         session.add(
@@ -279,12 +286,13 @@ def build_experiment_worker(
                 safety_score=0,
                 policy_flags=["awaiting_human_review"],
                 decision="needs_review",
-                reasoning="Đã kiểm proof.json và SHA-256; chờ người duyệt.",
+                reasoning="Đã kiểm proof.json, SHA-256 và âm lượng; chờ người duyệt.",
             )
         )
         proj.qa_report = {
             "passed": True,
             "proof_verified": True,
+            "mean_volume_db": mean_db,
             "editorial_decision": "needs_review",
         }
         session.commit()
