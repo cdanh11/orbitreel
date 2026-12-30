@@ -13,7 +13,15 @@ from sqlalchemy.pool import StaticPool
 from app.core.config import get_settings
 from app.core.db import get_session
 from app.main import app
-from app.models import Base, Channel, Output, ProductionProject, ProjectStatus, PublishRecord
+from app.models import (
+    Base,
+    Channel,
+    EditorialAudit,
+    Output,
+    ProductionProject,
+    ProjectStatus,
+    PublishRecord,
+)
 
 
 def _make_test_db():
@@ -88,6 +96,25 @@ def _seed_two_identical_outputs(session, tmp_path: Path):
         contains_synthetic_media=True,
     )
     session.add_all([p1, p2])
+    session.flush()
+    session.add_all(
+        [
+            EditorialAudit(
+                project_id=p1.id,
+                stage="human_review",
+                decision="human_approved",
+                reasoning="OR-01 test seed",
+                content_sha256=expected_sha,
+            ),
+            EditorialAudit(
+                project_id=p2.id,
+                stage="human_review",
+                decision="human_approved",
+                reasoning="OR-01 test seed",
+                content_sha256=expected_sha,
+            ),
+        ]
+    )
     session.commit()
     session.refresh(p1)
     session.refresh(p2)
