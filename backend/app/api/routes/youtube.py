@@ -272,20 +272,6 @@ def publish_project_to_youtube(
     if channel is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy kênh")
 
-    existing = session.scalar(
-        select(PublishRecord).where(
-            PublishRecord.channel_id == channel.id,
-            PublishRecord.output_id == output.id,
-            PublishRecord.platform == "youtube",
-            PublishRecord.status.in_(("scheduled", "published", "simulated")),
-        )
-    )
-    if existing is not None:
-        raise HTTPException(
-            status_code=409,
-            detail="Video này đã được xuất bản hoặc lên lịch trên kênh này",
-        )
-
     settings = get_settings()
     req = payload or PublishToYouTubeRequest()
     if req.scheduled_publish_at:
