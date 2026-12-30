@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import subprocess
 from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, Field
 
+from app.core.config import get_settings
 from app.render.algorithm_deep_dive import render_hoare_deep_dive_short
 from app.render.algorithm_race import render_sorting_race_short
 from app.render.experiment_templates import (
@@ -15,6 +18,7 @@ from app.render.experiment_templates import (
     render_p3_galton,
     render_v1_brachistochrone,
 )
+from app.render.voice_verified import synthesize_experiment_voice
 
 
 class ExperimentRenderResult(BaseModel):
@@ -26,6 +30,66 @@ class ExperimentRenderResult(BaseModel):
     content_sha256: str
     proof: dict[str, Any] = Field(default_factory=dict)
     dna: dict[str, Any] = Field(default_factory=dict)
+
+
+def _mux_verified_voice_into_video(video_path: Path, wav_path: Path) -> str:
+    ffmpeg_bin = str(get_settings().resolve_ffmpeg())
+    tmp_muxed = video_path.with_name(f"{video_path.stem}_muxed.mp4")
+    cmd = [
+        ffmpeg_bin,
+        "-y",
+        "-i",
+        str(video_path),
+        "-i",
+        str(wav_path),
+        "-filter_complex",
+        "[1:a]apad,loudnorm=I=-14:TP=-1.5:LRA=11[aout]",
+        "-map",
+        "0:v:0",
+        "-map",
+        "[aout]",
+        "-c:v",
+        "copy",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+        "-shortest",
+        "-movflags",
+        "+faststart",
+        str(tmp_muxed),
+    ]
+    subprocess.run(cmd, capture_output=True, text=True, check=True)
+    tmp_muxed.replace(video_path)
+    return hashlib.sha256(video_path.read_bytes()).hexdigest()
+
+
+def _maybe_attach_verified_tts(
+    spec: dict[str, Any],
+    video_path: Path,
+    proof_path: Path,
+    out_dir: Path,
+    res: dict[str, Any],
+) -> dict[str, Any]:
+    narration = str(spec.get("narration_text") or "").strip()
+    if not bool(spec.get("voice_enabled")) or not narration:
+        return res
+    voice_res = synthesize_experiment_voice(
+        text=narration,
+        output_dir=out_dir / "tts",
+        language=str(spec.get("language") or "en"),
+        voice_override=spec.get("voice_override"),
+    )
+    new_sha = _mux_verified_voice_into_video(video_path, voice_res.wav_path)
+    proof = dict(res["proof"])
+    proof["voice_mean_volume_db"] = voice_res.mean_volume_db
+    proof["voice_duration_s"] = voice_res.duration_s
+    proof_path.write_text(json.dumps(proof, indent=2), encoding="utf-8")
+    return {
+        **res,
+        "content_sha256": new_sha,
+        "proof": proof,
+    }
 
 
 def render_experiment_video(
@@ -105,34 +169,14 @@ def render_experiment_video(
             },
         )
 
-    if template == "p3_galton":
-        res = render_p3_galton(spec, seed, video_path, proof_path)
-        return ExperimentRenderResult(
-            template=template,
-            seed=seed,
-            video_path=video_path,
-            proof_path=proof_path,
-            duration_s=float(res["duration_s"]),
-            content_sha256=str(res["content_sha256"]),
-            proof=dict(res["proof"]),
-            dna=dict(res["dna"]),
-        )
-
-    if template == "a1_binary_search":
-        res = render_a1_binary_search(spec, seed, video_path, proof_path)
-        return ExperimentRenderResult(
-            template=template,
-            seed=seed,
-            video_path=video_path,
-            proof_path=proof_path,
-            duration_s=float(res["duration_s"]),
-            content_sha256=str(res["content_sha256"]),
-            proof=dict(res["proof"]),
-            dna=dict(res["dna"]),
-        )
-
-    if template == "v1_brachistochrone":
-        res = render_v1_brachistochrone(spec, seed, video_path, proof_path)
+    if template in ("p3_galton", "a1_binary_search", "v1_brachistochrone"):
+        dispatch = {
+            "p3_galton": render_p3_galton,
+            "a1_binary_search": render_a1_binary_search,
+            "v1_brachistochrone": render_v1_brachistochrone,
+        }
+        res = dispatch[template](spec, seed, video_path, proof_path)
+        res = _maybe_attach_verified_tts(spec, video_path, proof_path, out_dir, res)
         return ExperimentRenderResult(
             template=template,
             seed=seed,
