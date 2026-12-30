@@ -10,6 +10,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.core.config import get_settings
 from app.core.db import get_session
 from app.main import app
 from app.models import Base, Channel, Output, ProductionProject, ProjectStatus, PublishRecord
@@ -143,9 +144,10 @@ def test_publish_route_blocks_duplicate_content_hash_with_409(
         with SessionLocal() as s:
             yield s
 
+    monkeypatch.setattr(get_settings(), "api_auth_token", "test-api-key")
     app.dependency_overrides[get_session] = _override_session
     try:
-        client = TestClient(app)
+        client = TestClient(app, headers={"X-API-Key": "test-api-key"})
         r1 = client.post(f"/api/youtube/publish/{p1_id}", json={"dry_run": False})
         assert r1.status_code == 200, r1.text
         assert insert_counter["count"] == 1
@@ -189,9 +191,10 @@ def test_publish_route_crash_after_insert_does_not_reupload(
         with SessionLocal() as s:
             yield s
 
+    monkeypatch.setattr(get_settings(), "api_auth_token", "test-api-key")
     app.dependency_overrides[get_session] = _override_session
     try:
-        client = TestClient(app)
+        client = TestClient(app, headers={"X-API-Key": "test-api-key"})
         r1 = client.post(f"/api/youtube/publish/{p1_id}", json={"dry_run": False})
         assert r1.status_code == 200
         assert insert_counter["count"] == 1
