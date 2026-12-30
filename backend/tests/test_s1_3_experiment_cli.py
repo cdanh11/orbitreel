@@ -6,6 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import edge_tts
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -36,6 +37,31 @@ def test_experiment_cli_seed_enqueue_run_from_empty_db_to_ui_media(
 ) -> None:
     monkeypatch.setattr(experiment_cli, "SessionLocal", core_db.SessionLocal)
     monkeypatch.setattr(get_settings(), "api_auth_token", "s1-3-token")
+    ffmpeg_bin = str(get_settings().resolve_ffmpeg())
+    mp3_bytes = subprocess.run(
+        [
+            ffmpeg_bin,
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=1.2",
+            "-f",
+            "mp3",
+            "pipe:1",
+        ],
+        capture_output=True,
+        check=True,
+    ).stdout
+
+    class _FakeComm:
+        def __init__(self, *_a, **_kw) -> None:
+            pass
+
+        async def stream(self):
+            yield {"type": "audio", "data": mp3_bytes}
+
+    monkeypatch.setattr(edge_tts, "Communicate", _FakeComm)
 
     assert experiment_cli.main(["seed"]) == 0
     with core_db.SessionLocal() as s:
@@ -49,7 +75,7 @@ def test_experiment_cli_seed_enqueue_run_from_empty_db_to_ui_media(
             "width": 360,
             "height": 640,
             "duration_s": 2.0,
-            "voice_enabled": False,
+            "voice_enabled": True,
         }
         s.commit()
 
