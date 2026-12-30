@@ -1,4 +1,4 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
 from app.api.routes import (
     automation,
@@ -20,8 +20,9 @@ from app.api.routes import (
     storybook,
     youtube,
 )
+from app.core.security import require_write_api_key
 
-api_router = APIRouter(prefix="/api")
+api_router = APIRouter(prefix="/api", dependencies=[Depends(require_write_api_key)])
 api_router.include_router(doctor.router)
 api_router.include_router(channels.router)
 api_router.include_router(captions.router)
