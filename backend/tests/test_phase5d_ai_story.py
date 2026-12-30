@@ -360,7 +360,8 @@ def test_ai_story_api_flow_status_automation_and_studio_worker(
     assert processed is not None
     assert processed.status == ProjectStatus.AWAITING_REVIEW.value
     assert processed.qa_report["score"] == 100
-    assert processed.qa_report["editorial_safety_score"] == 100
+    assert processed.qa_report["editorial_safety_score"] == 0
+    assert processed.qa_report["editorial_decision"] == "needs_admin_review"
     assert processed.audience_analysis["avg_vision_score"] == 0.0
     assert len(processed.scenes) >= 4
     pub = session.query(PublishRecord).filter(PublishRecord.project_id == proj.id).first()
