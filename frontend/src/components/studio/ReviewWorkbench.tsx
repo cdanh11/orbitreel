@@ -231,9 +231,14 @@ export function ReviewWorkbench({
 
   const handleApprove = useCallback(async () => {
     if (!selected || busy || !selected.output_id) return
+    const reason = window.prompt(
+      'Lý do duyệt xuất bản (bắt buộc):',
+      'Admin đã kiểm tra nội dung, âm thanh và số liệu',
+    )
+    if (!reason || !reason.trim()) return
     setBusy(true)
     try {
-      const updated = await approveProject(selected.id)
+      const updated = await approveProject(selected.id, reason.trim())
       setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)))
       setSelectedDetail(updated)
       toast.success(`Đã duyệt video #${updated.id}`)
