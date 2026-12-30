@@ -226,37 +226,62 @@ class YouTubePublisher(SocialPublisherBase):
         return True, "Đã cấu hình Google OAuth client_secrets.json"
 
     def publish(self, output: Any, social_meta: dict[str, Any]) -> PublishResult:
-        yt_meta = social_meta.get("youtube") if isinstance(social_meta, dict) else {}
-        if not isinstance(yt_meta, dict):
-            yt_meta = social_meta if isinstance(social_meta, dict) else {}
+        meta = social_meta if isinstance(social_meta, dict) else {}
+        yt_meta = meta.get("youtube") if isinstance(meta.get("youtube"), dict) else meta
         title = str(
             yt_meta.get("title") or getattr(output, "caption_text", "") or "OrbitReel Video"
         )
         description = str(yt_meta.get("caption") or getattr(output, "caption_text", "") or "")
         tags = list(yt_meta.get("hashtags") or getattr(output, "hashtags", []) or [])
-        channel = social_meta.get("_channel") if isinstance(social_meta, dict) else None
-        if channel is None:
+        channel = meta.get("_channel")
+        session = meta.get("_session")
+        project = meta.get("_project")
+        if channel is None or session is None or project is None:
             return PublishResult(
                 success=False,
                 platform=self.platform,
-                error="Thiếu thông tin channel để upload YouTube",
+                error="Thiếu _session, _project hoặc _channel; mọi đường upload phải qua publish_project_output_idempotent",
             )
-        return upload_scheduled_video(
-            channel=channel,
-            output=output,
-            title=title,
-            description=description,
-            tags=tags,
-            scheduled_publish_at=social_meta.get("_scheduled_publish_at"),
-            thumbnail_path=getattr(output, "thumbnail_path", None),
-            dry_run=bool(social_meta.get("_dry_run", False)),
-            contains_synthetic_media=bool(
-                yt_meta.get(
-                    "contains_synthetic_media",
-                    getattr(output, "contains_synthetic_media", False),
-                )
-            ),
-            content_sha256=getattr(output, "content_sha256", None),
+
+        from app.services.studio_publish import (
+            DuplicatePublishError,
+            FallbackContentPublishError,
+            publish_project_output_idempotent,
+        )
+
+        try:
+            rec = publish_project_output_idempotent(
+                session=session,
+                project=project,
+                channel=channel,
+                output=output,
+                title=title,
+                description=description,
+                tags=tags,
+                scheduled_dt=meta.get("_scheduled_publish_at"),
+                thumbnail_path=getattr(output, "thumbnail_path", None),
+                dry_run=bool(meta.get("_dry_run", False)),
+            )
+        except (DuplicatePublishError, FallbackContentPublishError) as exc:
+            return PublishResult(
+                success=False,
+                platform=self.platform,
+                error=str(exc),
+            )
+
+        return PublishResult(
+            success=rec.status in ("scheduled", "published", "simulated"),
+            platform=self.platform,
+            post_id=rec.remote_video_id,
+            post_url=rec.remote_url,
+            error=rec.error,
+            raw={
+                "publish_record_id": rec.id,
+                "status": rec.status,
+                "content_sha256": rec.content_sha256,
+                "contains_synthetic_media": rec.contains_synthetic_media,
+                "upload_session_uri": rec.upload_session_uri,
+            },
         )
 
 
@@ -440,12 +465,12 @@ def upload_scheduled_video(
         "status": status_obj,
     }
 
+    upload_session_uri: str | None = None
     try:
         youtube = build("youtube", "v3", credentials=creds)
         media = MediaFileUpload(str(video_path), chunksize=4 * 1024 * 1024, resumable=True)
         request = youtube.videos().insert(part="snippet,status", body=body, media_body=media)
         response: dict[str, Any] | None = None
-        upload_session_uri: str | None = None
         while response is None:
             _status, response = request.next_chunk()
             if not upload_session_uri:
@@ -499,7 +524,7 @@ def upload_scheduled_video(
             success=False,
             platform="youtube",
             error=str(exc),
-            raw={"upload_attempted": True},
+            raw={"upload_attempted": True, "upload_session_uri": upload_session_uri},
         )
 
 
