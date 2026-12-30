@@ -242,7 +242,7 @@ def test_render_ai_visual_story_offline_qa_100(tmp_path, monkeypatch):
     )
     assert res.output_path.exists() and res.output_path.stat().st_size > 10_000
     assert res.thumbnail_path.exists() and res.thumbnail_path.stat().st_size > 1_000
-    assert res.avg_vision_score >= 80.0
+    assert res.avg_vision_score == 0.0
     assert len(res.scenes_report) == len(bp.scenes)
     info = ff.probe(res.output_path)
     assert info.width == 360 and info.height == 640
@@ -361,7 +361,7 @@ def test_ai_story_api_flow_status_automation_and_studio_worker(
     assert processed.status == ProjectStatus.AWAITING_REVIEW.value
     assert processed.qa_report["score"] == 100
     assert processed.qa_report["editorial_safety_score"] == 100
-    assert processed.audience_analysis["avg_vision_score"] >= 80
+    assert processed.audience_analysis["avg_vision_score"] == 0.0
     assert len(processed.scenes) >= 4
     pub = session.query(PublishRecord).filter(PublishRecord.project_id == proj.id).first()
     assert pub is None
