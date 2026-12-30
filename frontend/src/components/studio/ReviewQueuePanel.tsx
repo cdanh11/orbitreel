@@ -28,9 +28,14 @@ export function ReviewQueuePanel({
   const items = showAll ? projects.slice(0, 20) : awaiting
 
   const handleApprove = async (project: ProductionProject) => {
+    const reason = window.prompt(
+      'Lý do duyệt xuất bản (bắt buộc):',
+      'Admin đã kiểm tra nội dung, âm thanh và số liệu',
+    )
+    if (!reason || !reason.trim()) return
     setBusyId(project.id)
     try {
-      const updated = await approveProject(project.id)
+      const updated = await approveProject(project.id, reason.trim())
       onUpdated(updated)
       onNotify?.(`Đã duyệt #${project.id} (${project.title})`, 'success')
     } catch (exc) {
