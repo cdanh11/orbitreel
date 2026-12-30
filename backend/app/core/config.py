@@ -79,6 +79,7 @@ class Settings(BaseSettings):
     social_publish_enabled: bool = False
     commerce_auto_inject: bool = False
     api_auth_token: str = ""
+    allow_insecure_dev: bool = False
     max_upload_mb: int = 200
     disk_cap_gb: float = 10.0
     meta_access_token: str = ""
