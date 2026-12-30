@@ -69,7 +69,7 @@ _LOCALIZED_DEFAULTS: dict[str, dict[str, dict[str, Any]]] = {
     },
     "v1_brachistochrone": {
         "en": {
-            "title": "The straight line loses",
+            "title": "Which ramp wins?",
             "hook": "Three ramps.\nSame start, same finish.",
             "choices": ["A. Straight", "B. Cycloid", "C. Equal"],
             "answer_label": "Answer: B · Cycloid",
@@ -81,7 +81,7 @@ _LOCALIZED_DEFAULTS: dict[str, dict[str, dict[str, Any]]] = {
             "countdown_label": "Lock your guess",
         },
         "ja": {
-            "title": "一直線が一番遅い？",
+            "title": "一番速い坂はどれ？",
             "hook": "スタートもゴールも同じ3本の坂。\nどれが最速？",
             "choices": ["A. 直線", "B. 曲線", "C. 同時"],
             "answer_label": "正解: B · 曲線",
@@ -192,6 +192,16 @@ def _draw_wrapped(
     return y
 
 
+def _secondary_font_px(width: int) -> int:
+    """Secondary text font size (>= 44px at width=1080)."""
+    return max(14, int(round(width * 44 / 1080)))
+
+
+def _title_font_px(width: int) -> int:
+    """Primary title font size scaled from 62px at width=1080."""
+    return max(20, int(round(width * 62 / 1080)))
+
+
 def _safe_bounds(width: int, height: int) -> tuple[int, int, int, int, int]:
     sx0 = int(width * 0.055)
     sx1 = int(width * 0.85)
@@ -213,9 +223,10 @@ def _draw_beat_hook(
 ) -> None:
     sx0, sx1, sy0, sy1, cx = _safe_bounds(width, height)
     max_w = (sx1 - sx0) - 40
-    f_tag = _load_lang_font(max(12, width // 36), lang, bold=True)
-    f_title = _load_lang_font(max(18, width // 17), lang, bold=True)
-    f_hook = _load_lang_font(max(14, width // 25), lang, bold=False)
+    sec_px = _secondary_font_px(width)
+    f_tag = _load_lang_font(sec_px, lang, bold=True)
+    f_title = _load_lang_font(_title_font_px(width), lang, bold=True)
+    f_hook = _load_lang_font(sec_px, lang, bold=False)
 
     tag = "EXPERIMENT" if lang == "en" else "思考実験"
     recorded_texts.update({tag, title, hook})
@@ -254,9 +265,10 @@ def _draw_beat_choices(
 ) -> None:
     sx0, sx1, sy0, sy1, cx = _safe_bounds(width, height)
     max_w = (sx1 - sx0) - 32
-    f_title = _load_lang_font(max(16, width // 22), lang, bold=True)
-    f_choice = _load_lang_font(max(15, width // 23), lang, bold=True)
-    f_cd = _load_lang_font(max(16, width // 22), lang, bold=True)
+    sec_px = _secondary_font_px(width)
+    f_title = _load_lang_font(_title_font_px(width) - 6, lang, bold=True)
+    f_choice = _load_lang_font(sec_px, lang, bold=True)
+    f_cd = _load_lang_font(sec_px, lang, bold=True)
 
     recorded_texts.add(title)
     recorded_texts.add(countdown_label)
@@ -302,9 +314,10 @@ def _draw_beat_reveal(
 ) -> None:
     sx0, sx1, sy0, sy1, cx = _safe_bounds(width, height)
     max_w = (sx1 - sx0) - 36
-    f_ans = _load_lang_font(max(18, width // 18), lang, bold=True)
-    f_metric = _load_lang_font(max(15, width // 23), lang, bold=True)
-    f_exp = _load_lang_font(max(14, width // 26), lang, bold=False)
+    sec_px = _secondary_font_px(width)
+    f_ans = _load_lang_font(_title_font_px(width) - 4, lang, bold=True)
+    f_metric = _load_lang_font(sec_px, lang, bold=True)
+    f_exp = _load_lang_font(sec_px, lang, bold=False)
 
     recorded_texts.update({answer_label, metric_line, explanation})
     box_y0 = sy0 + int((sy1 - sy0) * 0.18)
@@ -446,7 +459,7 @@ def render_p3_galton(
     width = int(spec.get("width", 1080))
     height = int(spec.get("height", 1920))
     fps = int(spec.get("fps", 30))
-    duration_s = float(spec.get("duration_s", 34.0))
+    duration_s = float(spec.get("duration_s", 28.0))
     total_frames = max(12, int(round(duration_s * fps)))
     lang, copy = _resolve_localized_copy(spec, "p3_galton")
 
@@ -478,12 +491,13 @@ def render_p3_galton(
     reveal_texts: set[str] = set()
 
     sx0, sx1, sy0, sy1, cx = _safe_bounds(width, height)
-    f_hdr = _load_lang_font(max(15, width // 24), lang, bold=True)
-    f_sub = _load_lang_font(max(13, width // 30), lang, bold=True)
+    sec_px = _secondary_font_px(width)
+    f_hdr = _load_lang_font(_title_font_px(width) - 8, lang, bold=True)
+    f_sub = _load_lang_font(sec_px, lang, bold=True)
 
-    t_hook_end = duration_s * (3.0 / 34.0)
-    t_choices_end = duration_s * (8.0 / 34.0)
-    t_sim_end = duration_s * (29.0 / 34.0)
+    t_hook_end = duration_s * (3.0 / 28.0)
+    t_choices_end = duration_s * (7.5 / 28.0)
+    t_sim_end = duration_s * (22.5 / 28.0)
 
     max_bin = max(bins) or 1
     peg_top_y = sy0 + int((sy1 - sy0) * 0.14)
@@ -533,8 +547,16 @@ def render_p3_galton(
                 landed_total = int(round(sim_p * balls))
                 counter_txt = f"{copy['balls_word']}: {landed_total:,} / {balls:,}"
                 pre_reveal_texts.update({sim_hdr, counter_txt})
-                draw.text((cx, sy0 + 20), sim_hdr, fill=(248, 250, 252), font=f_hdr, anchor="mm")
-                draw.text((cx, sy0 + 58), counter_txt, fill=(56, 189, 248), font=f_sub, anchor="mm")
+                y_hdr = _draw_wrapped(
+                    draw, cx, sy0 + 10, sim_hdr, f_hdr, (248, 250, 252), (sx1 - sx0) - 24
+                )
+                draw.text(
+                    (cx, y_hdr + max(18, height // 85)),
+                    counter_txt,
+                    fill=(56, 189, 248),
+                    font=f_sub,
+                    anchor="mm",
+                )
 
                 # Draw 12 triangular rows of pegs
                 peg_r = max(2, width // 180)
@@ -609,6 +631,7 @@ def render_p3_galton(
         "bins": bins,
         "center_bin_pct": center_pct,
         "theory_center_pct": theory_center_pct,
+        "secondary_font_px": sec_px,
         "t_sim_end_s": round(t_sim_end, 2),
         "pre_reveal_narration": pre_narration,
         "reveal_narration": rev_narration,
@@ -636,7 +659,7 @@ def render_a1_binary_search(
     width = int(spec.get("width", 1080))
     height = int(spec.get("height", 1920))
     fps = int(spec.get("fps", 30))
-    duration_s = float(spec.get("duration_s", 34.0))
+    duration_s = float(spec.get("duration_s", 28.0))
     total_frames = max(12, int(round(duration_s * fps)))
     lang, copy = _resolve_localized_copy(spec, "a1_binary_search")
 
@@ -669,13 +692,15 @@ def render_a1_binary_search(
     reveal_texts: set[str] = set()
 
     sx0, sx1, sy0, sy1, cx = _safe_bounds(width, height)
-    f_hdr = _load_lang_font(max(15, width // 24), lang, bold=True)
-    f_sub = _load_lang_font(max(13, width // 30), lang, bold=True)
-    f_guess = _load_lang_font(max(16, width // 22), lang, bold=True)
+    sec_px = _secondary_font_px(width)
+    f_hdr = _load_lang_font(_title_font_px(width) - 8, lang, bold=True)
+    f_sub = _load_lang_font(sec_px, lang, bold=True)
+    f_guess = _load_lang_font(_title_font_px(width) - 4, lang, bold=True)
 
-    t_hook_end = duration_s * (3.0 / 34.0)
-    t_choices_end = duration_s * (8.0 / 34.0)
-    t_sim_end = duration_s * (29.0 / 34.0)
+    t_hook_end = duration_s * (3.0 / 28.0)
+    t_choices_end = duration_s * (7.5 / 28.0)
+    t_sim_end = duration_s * (22.5 / 28.0)
+    zoom_state = {"activated": False, "title_lines": 0}
 
     def _iter_frames() -> Iterable[Image.Image]:
         for f_idx in range(total_frames):
@@ -729,11 +754,23 @@ def render_a1_binary_search(
                     {sim_hdr, target_lbl, guess_lbl, hint_lbl, range_lbl, lin_lbl}
                 )
 
-                draw.text((cx, sy0 + 20), sim_hdr, fill=(248, 250, 252), font=f_hdr, anchor="mm")
-                draw.text((cx, sy0 + 58), target_lbl, fill=(56, 189, 248), font=f_sub, anchor="mm")
+                max_w = (sx1 - sx0) - 24
+                zoom_state["title_lines"] = max(
+                    zoom_state["title_lines"], len(_wrap_text(draw, sim_hdr, f_hdr, max_w))
+                )
+                y_hdr = _draw_wrapped(
+                    draw, cx, sy0 + 8, sim_hdr, f_hdr, (248, 250, 252), max_w
+                )
+                draw.text(
+                    (cx, y_hdr + max(18, height // 85)),
+                    target_lbl,
+                    fill=(56, 189, 248),
+                    font=f_sub,
+                    anchor="mm",
+                )
 
                 bar_x0, bar_x1 = sx0 + 20, sx1 - 20
-                bar_y0 = sy0 + int((sy1 - sy0) * 0.28)
+                bar_y0 = sy0 + int((sy1 - sy0) * 0.24)
                 bar_h = max(24, height // 44)
                 draw.rectangle([bar_x0, bar_y0, bar_x1, bar_y0 + bar_h], fill=(30, 41, 59))
                 span_x0 = bar_x0 + int((cur["lo"] / n) * (bar_x1 - bar_x0))
@@ -746,22 +783,55 @@ def render_a1_binary_search(
                     width=4,
                 )
 
+                span_frac = (cur["hi"] - cur["lo"] + 1) / max(1, n)
+                if span_frac < 0.12:
+                    zoom_state["activated"] = True
+                    zoom_factor = max(2, int(round(1.0 / max(1e-6, span_frac))))
+                    zoom_lbl = (
+                        f"ZOOM x{zoom_factor:,}" if lang == "en" else f"拡大 x{zoom_factor:,}"
+                    )
+                    pre_reveal_texts.add(zoom_lbl)
+                    zy0 = bar_y0 + bar_h + max(18, height // 65)
+                    zh = max(22, height // 50)
+                    draw.rounded_rectangle(
+                        [bar_x0 - 6, zy0 - 8, bar_x1 + 6, zy0 + zh + max(28, height // 52)],
+                        radius=12,
+                        fill=(15, 23, 42),
+                        outline=(56, 189, 248),
+                        width=2,
+                    )
+                    draw.rectangle([bar_x0, zy0, bar_x1, zy0 + zh], fill=(16, 185, 129))
+                    rel_mid = (cur["mid"] - cur["lo"]) / max(1, cur["hi"] - cur["lo"])
+                    z_mid_x = bar_x0 + int(rel_mid * (bar_x1 - bar_x0))
+                    draw.line(
+                        [(z_mid_x, zy0 - 5), (z_mid_x, zy0 + zh + 5)],
+                        fill=(250, 204, 21),
+                        width=4,
+                    )
+                    draw.text(
+                        (cx, zy0 + zh + max(14, height // 95)),
+                        zoom_lbl,
+                        fill=(56, 189, 248),
+                        font=f_sub,
+                        anchor="mm",
+                    )
+
                 draw.text(
-                    (cx, sy0 + int((sy1 - sy0) * 0.48)),
+                    (cx, sy0 + int((sy1 - sy0) * 0.52)),
                     guess_lbl,
                     fill=(250, 204, 21),
                     font=f_guess,
                     anchor="mm",
                 )
                 draw.text(
-                    (cx, sy0 + int((sy1 - sy0) * 0.56)),
+                    (cx, sy0 + int((sy1 - sy0) * 0.60)),
                     hint_lbl,
                     fill=(16, 185, 129),
                     font=f_hdr,
                     anchor="mm",
                 )
                 draw.text(
-                    (cx, sy0 + int((sy1 - sy0) * 0.64)),
+                    (cx, sy0 + int((sy1 - sy0) * 0.68)),
                     range_lbl,
                     fill=(148, 163, 184),
                     font=f_sub,
@@ -815,6 +885,9 @@ def render_a1_binary_search(
         "binary_steps": binary_steps,
         "linear_steps": linear_steps,
         "trace": trace,
+        "zoom_activated": zoom_state["activated"],
+        "title_wrapped_lines": zoom_state["title_lines"],
+        "secondary_font_px": sec_px,
         "t_sim_end_s": round(t_sim_end, 2),
         "pre_reveal_narration": pre_narration,
         "reveal_narration": rev_narration,
@@ -860,7 +933,7 @@ def render_v1_brachistochrone(
     width = int(spec.get("width", 1080))
     height = int(spec.get("height", 1920))
     fps = int(spec.get("fps", 30))
-    duration_s = float(spec.get("duration_s", 34.0))
+    duration_s = float(spec.get("duration_s", 28.0))
     total_frames = max(12, int(round(duration_s * fps)))
     lang, copy = _resolve_localized_copy(spec, "v1_brachistochrone")
 
@@ -869,9 +942,22 @@ def render_v1_brachistochrone(
     straight_len = math.hypot(dx_m, dy_m)
     straight_time_s = round(math.sqrt((2.0 * straight_len * straight_len) / (g * dy_m)), 2)
 
+    # Numerical line integral for 3rd ramp: y(u) = dy_m * (1 - (1 - u)^3), x(u) = dx_m * u
+    n_int = 2000
+    steep_total_t = 0.0
+    for k in range(n_int):
+        u0, u1 = k / n_int, (k + 1) / n_int
+        y0_m = dy_m * (1.0 - (1.0 - u0) ** 3)
+        y1_m = dy_m * (1.0 - (1.0 - u1) ** 3)
+        ds = math.hypot(dx_m / n_int, y1_m - y0_m)
+        v_mid = math.sqrt(2.0 * g * max(0.5 * (y0_m + y1_m), 1e-6))
+        steep_total_t += ds / v_mid
+    steep_time_s = round(steep_total_t, 2)
+
     rendered_labels = {
         "title": copy["title"],
         "cycloid_time": f"{cycloid_time_s:.2f}s",
+        "steep_time": f"{steep_time_s:.2f}s",
         "straight_time": f"{straight_time_s:.2f}s",
     }
 
@@ -879,13 +965,14 @@ def render_v1_brachistochrone(
     reveal_texts: set[str] = set()
 
     sx0, sx1, sy0, sy1, cx = _safe_bounds(width, height)
-    f_hdr = _load_lang_font(max(15, width // 24), lang, bold=True)
-    f_sub = _load_lang_font(max(13, width // 30), lang, bold=True)
-    f_clock = _load_lang_font(max(18, width // 18), lang, bold=True)
+    sec_px = _secondary_font_px(width)
+    f_hdr = _load_lang_font(_title_font_px(width) - 8, lang, bold=True)
+    f_sub = _load_lang_font(sec_px, lang, bold=True)
+    f_clock = _load_lang_font(_title_font_px(width) - 4, lang, bold=True)
 
-    t_hook_end = duration_s * (3.0 / 34.0)
-    t_choices_end = duration_s * (8.0 / 34.0)
-    t_sim_end = duration_s * (29.0 / 34.0)
+    t_hook_end = duration_s * (3.0 / 28.0)
+    t_choices_end = duration_s * (7.5 / 28.0)
+    t_sim_end = duration_s * (22.5 / 28.0)
 
     x0, y0 = sx0 + 36, sy0 + int((sy1 - sy0) * 0.25)
     x1, y1 = sx1 - 36, sy0 + int((sy1 - sy0) * 0.68)
@@ -996,8 +1083,8 @@ def render_v1_brachistochrone(
                     [sx - ball_r, sy - ball_r, sx + ball_r, sy + ball_r], fill=(248, 113, 113)
                 )
 
-                p_steep = min(1.0, (t_sim / max(0.01, straight_time_s * 0.92)) ** 1.6)
-                st_idx = min(len(steep_pts) - 1, int(p_steep * (len(steep_pts) - 1)))
+                p_steep = min(1.0, t_sim / max(0.01, steep_time_s))
+                st_idx = min(len(steep_pts) - 1, int((p_steep**1.4) * (len(steep_pts) - 1)))
                 stx, sty = steep_pts[st_idx]
                 draw.ellipse(
                     [stx - ball_r, sty - ball_r, stx + ball_r, sty + ball_r], fill=(56, 189, 248)
@@ -1010,9 +1097,26 @@ def render_v1_brachistochrone(
                     [cx_b - ball_r, cy_b - ball_r, cx_b + ball_r, cy_b + ball_r],
                     fill=(16, 185, 129),
                 )
+
+                # 3-ramp legend below the curves
+                legend_items = [
+                    (copy["cycloid_word"], (16, 185, 129)),
+                    (copy["steep_word"], (56, 189, 248)),
+                    (copy["straight_word"], (248, 113, 113)),
+                ]
+                leg_y = sy0 + int((sy1 - sy0) * 0.77)
+                leg_step = max(28, height // 36)
+                dot_r = max(6, width // 110)
+                for idx_l, (lbl_l, col_l) in enumerate(legend_items):
+                    pre_reveal_texts.add(lbl_l)
+                    ly = leg_y + idx_l * leg_step
+                    lx = sx0 + int((sx1 - sx0) * 0.22)
+                    draw.ellipse([lx - dot_r, ly - dot_r, lx + dot_r, ly + dot_r], fill=col_l)
+                    draw.text((lx + dot_r * 3, ly), lbl_l, fill=col_l, font=f_sub, anchor="lm")
             else:
                 metric_line = (
-                    f"{copy['cycloid_word']}: {rendered_labels['cycloid_time']}  vs  "
+                    f"{copy['cycloid_word']}: {rendered_labels['cycloid_time']} · "
+                    f"{copy['steep_word']}: {rendered_labels['steep_time']} · "
                     f"{copy['straight_word']}: {rendered_labels['straight_time']}"
                 )
                 _draw_beat_reveal(
@@ -1040,7 +1144,10 @@ def render_v1_brachistochrone(
         "dy_m": dy_m,
         "g": g,
         "cycloid_time_s": cycloid_time_s,
+        "steep_time_s": steep_time_s,
         "straight_time_s": straight_time_s,
+        "secondary_font_px": sec_px,
+        "ramp_legend": [copy["cycloid_word"], copy["steep_word"], copy["straight_word"]],
         "t_sim_end_s": round(t_sim_end, 2),
         "pre_reveal_narration": pre_narration,
         "reveal_narration": rev_narration,
