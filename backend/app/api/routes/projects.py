@@ -801,21 +801,71 @@ async def upload_scene_asset(
     return _to_project_out(project, session)
 
 
+class ApproveProjectRequest(BaseModel):
+    reason: str = Field(..., min_length=1, max_length=1000)
+
+
 @router.post("/{project_id}/approve", response_model=ProjectOut)
-def approve_project(project_id: int, session: Session = Depends(get_session)) -> ProjectOut:
+def approve_project(
+    project_id: int,
+    payload: ApproveProjectRequest,
+    session: Session = Depends(get_session),
+) -> ProjectOut:
     project = session.get(ProductionProject, project_id)
     if project is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy dự án")
 
+    reason_clean = payload.reason.strip()
+    if not reason_clean:
+        raise HTTPException(
+            status_code=422, detail="Bắt buộc nhập lý do duyệt dự án"
+        )
+
+    is_fallback = bool(
+        (project.brief_json or {}).get("is_fallback")
+        or (project.script_json or {}).get("is_fallback")
+        or (project.social_package or {}).get("is_fallback")
+    )
+    if is_fallback:
+        raise HTTPException(
+            status_code=422,
+            detail="Nội dung từ kịch bản fallback (AI offline) không được phép duyệt xuất bản",
+        )
+
+    resolved_sha256: str | None = None
+    output = session.get(Output, project.output_id) if project.output_id else None
+    if output is not None:
+        resolved_sha256 = (output.content_sha256 or "").strip() or None
+        if not resolved_sha256 and output.path and Path(output.path).is_file():
+            from app.publishers.youtube import _compute_file_sha256
+
+            resolved_sha256 = _compute_file_sha256(Path(output.path))
+            output.content_sha256 = resolved_sha256
+        if output.status == OutputStatus.DRAFT.value:
+            output.status = OutputStatus.PICKED.value
+        if project.social_package:
+            output.social_package = project.social_package
+
+    session.add(
+        EditorialAudit(
+            project_id=project.id,
+            stage="human_review",
+            topic_score=0,
+            rpm_score=0,
+            safety_score=0,
+            policy_flags=[],
+            decision="human_approved",
+            reasoning=reason_clean,
+            content_sha256=resolved_sha256,
+        )
+    )
+    project.qa_report = {
+        **(project.qa_report or {}),
+        "editorial_decision": "human_approved",
+        "human_approved_sha256": resolved_sha256,
+    }
     project.status = ProjectStatus.APPROVED.value
     project.error = None
-    if project.output_id:
-        output = session.get(Output, project.output_id)
-        if output:
-            if output.status == OutputStatus.DRAFT.value:
-                output.status = OutputStatus.PICKED.value
-            if project.social_package:
-                output.social_package = project.social_package
     session.commit()
     session.refresh(project)
     return _to_project_out(project, session)
