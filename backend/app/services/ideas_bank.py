@@ -61,9 +61,13 @@ def seed_ideas_into_db(
 
         hook = str(
             (item.get("hook_jp") if is_jp else item.get("hook_us"))
-            or item.get("title_vi")
             or ""
         ).strip()
+        explanation_en = str(item.get("explanation_en") or "").strip()
+        explanation_ja = str(item.get("explanation_ja") or "").strip()
+        localized_explanation = explanation_ja if is_jp else explanation_en
+        choices_en = list(item.get("choices_en") or item.get("choices") or [])
+        choices_ja = list(item.get("choices_ja") or choices_en)
         spec = {
             **dict(item.get("simulation_spec") or {}),
             "code": code,
@@ -72,8 +76,13 @@ def seed_ideas_into_db(
             "hook_us": item.get("hook_us", ""),
             "title_jp": item.get("title_jp", ""),
             "hook_jp": item.get("hook_jp", ""),
-            "choices": list(item.get("choices") or []),
+            "choices": choices_ja if is_jp else choices_en,
+            "choices_en": choices_en,
+            "choices_ja": choices_ja,
+            "explanation_en": explanation_en,
+            "explanation_ja": explanation_ja,
             "answer": str(item.get("answer") or ""),
+            "ja_reviewed": bool(item.get("ja_reviewed", False)),
         }
         session.add(
             CreativeIdea(
@@ -81,7 +90,7 @@ def seed_ideas_into_db(
                 pillar=str(item.get("pillar") or "general"),
                 title=title[:300],
                 hook_question=hook,
-                hypothesis=str(item.get("explanation") or ""),
+                hypothesis=localized_explanation,
                 simulation_spec_json=spec,
                 sources_json=list(item.get("sources") or []),
                 brand_safety_score=100,
