@@ -92,8 +92,10 @@ ALLOWED_TRANSITIONS: dict[ProductionState, set[ProductionState]] = {
         ProductionState.SCRIPTED,
         ProductionState.RENDERED,
         ProductionState.QA_PASSED,
+        ProductionState.AWAITING_REVIEW,
         ProductionState.APPROVED,
         ProductionState.UPLOADING,
+        ProductionState.SCHEDULED,
         ProductionState.FAILED_FINAL,
     },
     ProductionState.FAILED_FINAL: {
@@ -151,10 +153,10 @@ def transition_job_state(
     elif target in {ProductionState.PUBLISHED, ProductionState.ARCHIVED}:
         job.status = JobStatus.DONE.value
         job.finished_at = job.finished_at or now
-    elif target == ProductionState.FAILED_RETRYABLE:
-        job.status = JobStatus.QUEUED.value
     elif target == ProductionState.NEEDS_RECONCILE:
         job.status = JobStatus.FAILED.value
+    else:
+        job.status = JobStatus.QUEUED.value
 
     session.add(job)
     return job
@@ -187,7 +189,14 @@ def claim_next_job(
             ProductionState(s).value for s in allowed_states
         )
         placeholders = ", ".join(f":st_{idx}" for idx in range(len(valid_states)))
-        state_filter = f" AND step_state IN ({placeholders})"
+        state_filter = (
+            f" AND (step_state IN ({placeholders}) OR ("
+            f"step_state = :retry_state AND ("
+            f"SELECT js.step_name FROM job_steps js "
+            f"WHERE js.job_id = jobs.id AND js.status = 'failed' "
+            f"ORDER BY js.id DESC LIMIT 1"
+            f") IN ({placeholders})))"
+        )
         for idx, st_val in enumerate(valid_states):
             params[f"st_{idx}"] = st_val
 
@@ -423,6 +432,25 @@ def get_last_completed_step(session: Session, job_id: int, step_name: str) -> Jo
     )
 
 
+def get_last_failed_step_state(session: Session, job_id: int) -> ProductionState | None:
+    step = (
+        session.execute(
+            select(JobStep)
+            .where(JobStep.job_id == job_id, JobStep.status == "failed")
+            .order_by(JobStep.id.desc())
+            .limit(1)
+        )
+        .scalars()
+        .first()
+    )
+    if step is None:
+        return None
+    try:
+        return ProductionState(step.step_name)
+    except ValueError:
+        return None
+
+
 StepHandler = Callable[[Session, Job], ProductionState | str]
 
 
@@ -471,13 +499,24 @@ class ProductionEngine:
                 return None
             job_id = job.id
             current_state = ProductionState(job.step_state)
-            step = record_step_start(
-                session,
-                job,
-                step_name=current_state.value,
-                payload={"worker_id": self.worker_id},
-            )
+            step: JobStep | None = None
             try:
+                if current_state == ProductionState.FAILED_RETRYABLE:
+                    failed_state = get_last_failed_step_state(session, job_id)
+                    if failed_state is None:
+                        raise RuntimeError(
+                            f"Job {job_id} in failed_retryable has no failed JobStep to resume"
+                        )
+                    current_state = failed_state
+                    job.step_state = failed_state.value
+                    session.add(job)
+                    session.commit()
+                step = record_step_start(
+                    session,
+                    job,
+                    step_name=current_state.value,
+                    payload={"worker_id": self.worker_id},
+                )
                 handler = self._handlers.get(current_state)
                 if handler is None:
                     raise RuntimeError(
@@ -495,7 +534,8 @@ class ProductionEngine:
                 )
             except Exception as exc:
                 logger.exception("Job %s failed at state %s: %s", job_id, current_state.value, exc)
-                record_step_finish(session, step, status="failed", error=str(exc))
+                if step is not None:
+                    record_step_finish(session, step, status="failed", error=str(exc))
                 if job.retry_count < job.max_retries:
                     job.retry_count += 1
                     job.next_run_at = datetime.utcnow() + timedelta(seconds=30 * job.retry_count)
