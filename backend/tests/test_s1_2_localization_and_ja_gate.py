@@ -10,18 +10,15 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.core.config import get_settings
 from app.models import (
     Channel,
     CreativeIdea,
     EditorialAudit,
-    Job,
     ProductionProject,
     ProjectStatus,
 )
 from app.services.experiment_worker import build_experiment_worker, enqueue_experiment_job
 from app.services.ideas_bank import DEFAULT_IDEAS_JSON, seed_ideas_into_db
-from app.services.production_engine import ProductionState
 from app.services.studio_publish import (
     FallbackContentPublishError,
     publish_project_output_idempotent,
