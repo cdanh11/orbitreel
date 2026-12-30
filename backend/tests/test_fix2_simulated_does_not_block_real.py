@@ -183,6 +183,8 @@ def test_simulated_record_does_not_block_real_publish_via_wrapper(
     assert insert_calls == 1
 
     statuses = sorted(
-        session.scalars(select(PublishRecord.status).where(PublishRecord.project_id == proj.id)).all()
+        session.scalars(
+            select(PublishRecord.status).where(PublishRecord.project_id == proj.id)
+        ).all()
     )
     assert statuses == ["scheduled", "simulated"]
