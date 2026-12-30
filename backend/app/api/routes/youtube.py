@@ -40,11 +40,14 @@ from app.publishers.youtube import (
     reply_to_comment,
     sync_channel_comments,
     sync_channel_metrics,
-    upload_scheduled_video,
 )
 from app.services.alerts import list_active_alerts
 from app.services.maintenance import get_disk_usage_report
 from app.services.mcn import compute_next_golden_slot
+from app.services.studio_publish import (
+    DuplicatePublishError,
+    publish_project_output_idempotent,
+)
 from app.services.youtube_reconcile import reconcile_channel_uploads
 
 router = APIRouter(prefix="/youtube", tags=["youtube"])
@@ -304,33 +307,21 @@ def publish_project_to_youtube(
     desc = str(yt_meta.get("caption") or output.caption_text or "")
     tags = list(yt_meta.get("hashtags") or output.hashtags or [])
 
-    pub_res = upload_scheduled_video(
-        channel=channel,
-        output=output,
-        title=title,
-        description=desc,
-        tags=tags,
-        scheduled_publish_at=scheduled_dt,
-        thumbnail_path=output.thumbnail_path,
-        dry_run=dry_run,
-    )
-
-    rec = PublishRecord(
-        project_id=project.id,
-        output_id=output.id,
-        channel_id=channel.id,
-        platform="youtube",
-        remote_video_id=pub_res.post_id,
-        remote_url=pub_res.post_url,
-        title=title[:300],
-        visibility="scheduled",
-        scheduled_publish_at=scheduled_dt,
-        status=("simulated" if dry_run else "scheduled") if pub_res.success else "failed",
-        error=pub_res.error,
-    )
-    session.add(rec)
-    session.commit()
-    session.refresh(rec)
+    try:
+        rec = publish_project_output_idempotent(
+            session=session,
+            project=project,
+            channel=channel,
+            output=output,
+            title=title,
+            description=desc,
+            tags=tags,
+            scheduled_dt=scheduled_dt,
+            thumbnail_path=output.thumbnail_path,
+            dry_run=dry_run,
+        )
+    except DuplicatePublishError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     out = PublishQueueItemOut.model_validate(rec)
     out.channel_name = channel.name
