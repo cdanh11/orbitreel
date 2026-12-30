@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 from pathlib import Path
 
+import edge_tts
 import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.core.config import get_settings
 from app.models import (
     Channel,
     CreativeIdea,
@@ -128,13 +131,38 @@ def test_ja_project_requires_ja_reviewed_true_before_publish(
         for i in session.scalars(select(CreativeIdea).where(CreativeIdea.channel_id == ch.id)).all()
         if (i.simulation_spec_json or {}).get("code") == "P3"
     )
+    ffmpeg_bin = str(get_settings().resolve_ffmpeg())
+    mp3_bytes = subprocess.run(
+        [
+            ffmpeg_bin,
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=1.2",
+            "-f",
+            "mp3",
+            "pipe:1",
+        ],
+        capture_output=True,
+        check=True,
+    ).stdout
+
+    class _FakeComm:
+        def __init__(self, *_a, **_kw) -> None:
+            pass
+
+        async def stream(self):
+            yield {"type": "audio", "data": mp3_bytes}
+
+    monkeypatch.setattr(edge_tts, "Communicate", _FakeComm)
     idea.simulation_spec_json = {
         **(idea.simulation_spec_json or {}),
         "fps": 10,
         "width": 360,
         "height": 640,
         "duration_s": 2.0,
-        "voice_enabled": False,
+        "voice_enabled": True,
     }
     session.commit()
 
