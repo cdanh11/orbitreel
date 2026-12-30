@@ -11,9 +11,14 @@
       "title_jp": "モンティ・ホール：変える？変えない？",
       "hook_jp": "3つの扉、当たりは1つ。司会者がハズレを開けた。あなたは？",
       "choices": ["A. Stay", "B. Switch", "C. Same"],
+      "choices_en": ["A. Stay", "B. Switch", "C. Same"],
+      "choices_ja": ["A. 変えない", "B. 変える", "C. 同じ"],
       "answer": "B",
       "simulation_spec": {"template": "p1_monty_hall", "trials": 10000},
       "explanation": "Lần chọn đầu chỉ đúng 1/3; đổi thắng đúng khi lần đầu sai",
+      "explanation_en": "Your first pick is right only 1/3 of the time; switching wins whenever your first pick missed.",
+      "explanation_ja": "最初の選択が当たる確率は3分の1だけ。外れた時に変えれば必ず当たりになります。",
+      "ja_reviewed": false,
       "sources": [
         "https://mathworld.wolfram.com/MontyHallProblem.html",
         "https://encyclopediaofmath.org/wiki/Monty_Hall_problem"
@@ -28,9 +33,14 @@
       "title_jp": "何人いれば誕生日がかぶる確率が50％？",
       "hook_jp": "365日もあるのに、意外な人数。",
       "choices": ["A. 23", "B. 100", "C. 183"],
+      "choices_en": ["A. 23", "B. 100", "C. 183"],
+      "choices_ja": ["A. 23人", "B. 100人", "C. 183人"],
       "answer": "A",
       "simulation_spec": {"template": "p2_birthday", "rooms": 5000, "n": 23},
       "explanation": "Số CẶP tăng nhanh: 23 người có 253 cặp",
+      "explanation_en": "The number of pairs grows fast: 23 people already make 253 pairs.",
+      "explanation_ja": "人数ではなく「ペアの数」が急増するため、23人で253組ものペアができます。",
+      "ja_reviewed": false,
       "sources": [
         "https://mathworld.wolfram.com/BirthdayProblem.html",
         "https://www.stat.berkeley.edu/~aldous/150/Lectures/coincidence_chapter.pdf"
@@ -45,9 +55,14 @@
       "title_jp": "5000個の玉はどこに集まる？",
       "hook_jp": "左右はランダム。なのに形は決まる。",
       "choices": ["A. Evenly", "B. Center", "C. Edges"],
+      "choices_en": ["A. Evenly", "B. Center", "C. Edges"],
+      "choices_ja": ["A. 均等", "B. 中央", "C. 両端"],
       "answer": "B",
       "simulation_spec": {"template": "p3_galton", "rows": 12, "balls": 5000},
       "explanation": "Có nhiều đường đi tới giữa hơn (tổ hợp)",
+      "explanation_en": "There are far more paths to the middle than to the edges.",
+      "explanation_ja": "端よりも中央へ向かう道のほうが、ずっと多いからです。",
+      "ja_reviewed": false,
       "sources": [
         "https://mathworld.wolfram.com/GaltonBoard.html",
         "https://en.wikipedia.org/wiki/Galton_box"
@@ -62,9 +77,14 @@
       "title_jp": "HHHとTHH、先に出るのはどっち？",
       "hook_jp": "どちらも確率は8分の1。なら互角？",
       "choices": ["A. HHH", "B. THH", "C. 50-50"],
+      "choices_en": ["A. HHH", "B. THH", "C. 50-50"],
+      "choices_ja": ["A. HHH", "B. THH", "C. 互角"],
       "answer": "B",
       "simulation_spec": {"template": "p4_penney", "races": 1000},
       "explanation": "HHH chỉ đi trước khi ba lần đầu đều H",
+      "explanation_en": "HHH only wins if the very first three flips are all heads.",
+      "explanation_ja": "最初の3回が連続でHにならない限り、必ずその前にTHHが現れます。",
+      "ja_reviewed": false,
       "sources": [
         "https://mathworld.wolfram.com/PenneysGame.html",
         "https://theory.stanford.edu/~blynn/pr/penney.html"
@@ -79,9 +99,14 @@
       "title_jp": "サイコロの目を全部そろえるには何回？",
       "hook_jp": "最後の1つが出ない。",
       "choices": ["A. 6", "B. ~15", "C. ~36"],
+      "choices_en": ["A. 6", "B. ~15", "C. ~36"],
+      "choices_ja": ["A. 6回", "B. 約15回", "C. 約36回"],
       "answer": "B",
       "simulation_spec": {"template": "p5_coupon", "trials": 10000, "faces": 6},
       "explanation": "Món cuối có xác suất thấp nhất, chờ lâu nhất",
+      "explanation_en": "Once five faces are seen, the final unseen face has only a 1-in-6 chance per roll.",
+      "explanation_ja": "残り1つになると毎回6分の1しか当たらないため、平均14.7回かかります。",
+      "ja_reviewed": false,
       "sources": [
         "https://mathworld.wolfram.com/CouponCollectorsProblem.html",
         "https://blogs.sas.com/content/iml/?p=55751"
@@ -96,9 +121,14 @@
       "title_jp": "100個の箱、全員が自分の番号を見つけられる？",
       "hook_jp": "ランダムならほぼ0％。ある方法なら31％。",
       "choices": ["A. ~0%", "B. ~31%", "C. ~50%"],
+      "choices_en": ["A. ~0%", "B. ~31%", "C. ~50%"],
+      "choices_ja": ["A. 約0%", "B. 約31%", "C. 約50%"],
       "answer": "B",
       "simulation_spec": {"template": "p6_100_boxes", "boxes": 100, "max_open": 50},
       "explanation": "Thắng khi không có vòng nào dài hơn 50",
+      "explanation_en": "Following the number loops succeeds whenever no permutation cycle exceeds length 50.",
+      "explanation_ja": "番号の輪をたどる戦略なら、長さ51以上の輪がない限り全員が成功します。",
+      "ja_reviewed": false,
       "sources": [
         "https://en.wikipedia.org/wiki/100_prisoners_problem",
         "https://arxiv.org/pdf/2409.09064"
@@ -113,9 +143,14 @@
       "title_jp": "一番いい選択をするには、最初の何人を見送る？",
       "hook_jp": "100人、戻れない。いつ決める？",
       "choices": ["A. 10", "B. 37", "C. 50"],
+      "choices_en": ["A. 10", "B. 37", "C. 50"],
+      "choices_ja": ["A. 10人", "B. 37人", "C. 50人"],
       "answer": "B",
       "simulation_spec": {"template": "p7_secretary", "n": 100},
       "explanation": "Quy tắc 1/e",
+      "explanation_en": "Skipping the first 1/e (~37%) sets the optimal benchmark and wins about 37% of the time.",
+      "explanation_ja": "最初の1/e（約37人）を見送って基準を作ると、最高の人を選べる確率が約37%になります。",
+      "ja_reviewed": false,
       "sources": [
         "https://arxiv.org/pdf/2306.08340",
         "https://arxiv.org/pdf/1911.07352"
@@ -130,9 +165,14 @@
       "title_jp": "ランダムに歩いて家に帰れる？",
       "hook_jp": "地上と空では運命が違う。",
       "choices": ["A. Always", "B. 1D/2D yes; 3D maybe not", "C. Never"],
+      "choices_en": ["A. Always", "B. 1D/2D yes; 3D maybe not", "C. Never"],
+      "choices_ja": ["A. 必ず戻る", "B. 1D/2Dは戻る・3Dは不確実", "C. 戻らない"],
       "answer": "B",
       "simulation_spec": {"template": "p8_polya_walk", "walkers": 300, "steps": 1000},
       "explanation": "Định lý Pólya; phải phân biệt 'vô hạn' với mô phỏng hữu hạn",
+      "explanation_en": "Polya's theorem shows return is certain in 1D and 2D, but only ~34% in 3D.",
+      "explanation_ja": "ポリアの定理により、1D・2Dでは確率1で戻りますが、3Dでは約34%しか戻りません。",
+      "ja_reviewed": false,
       "sources": [
         "https://mathworld.wolfram.com/PolyasRandomWalkConstants.html",
         "https://archive.lib.msu.edu/crcmath/math/math/p/p447.htm"
@@ -147,9 +187,14 @@
       "title_jp": "100万個から1つ探すのに何回？",
       "hook_jp": "「大きい」か「小さい」だけ。",
       "choices": ["A. 20", "B. 1,000", "C. 500,000"],
+      "choices_en": ["A. 20", "B. 1,000", "C. 500,000"],
+      "choices_ja": ["A. 20回", "B. 1,000回", "C. 50万回"],
       "answer": "A",
       "simulation_spec": {"template": "a1_binary_search", "n": 1000000},
       "explanation": "Mỗi lần loại một nửa",
+      "explanation_en": "Each guess halves the range, so 20 guesses are enough for a million.",
+      "explanation_ja": "1回ごとに候補が半分になるので、100万個でも20回で足ります。",
+      "ja_reviewed": false,
       "sources": [
         "https://en.wikipedia.org/wiki/Bsearch",
         "https://www.cs.cmu.edu/~15110-f20/slides/week6-1-search.pdf"
@@ -164,9 +209,14 @@
       "title_jp": "速いはずのクイックソートが負ける？",
       "hook_jp": "ほぼ整列済みのデータで逆転。",
       "choices": ["A. Quicksort", "B. Insertion sort", "C. Tie"],
+      "choices_en": ["A. Quicksort", "B. Insertion sort", "C. Tie"],
+      "choices_ja": ["A. クイックソート", "B. 挿入ソート", "C. 引き分け"],
       "answer": "B",
       "simulation_spec": {"template": "algorithm_race", "n": 100},
       "explanation": "Pivot cuối trên dữ liệu gần sắp xếp rơi vào trường hợp xấu nhất",
+      "explanation_en": "A naive last-element pivot hits O(n^2) worst case on nearly sorted data, while insertion sort runs in ~O(n).",
+      "explanation_ja": "末尾ピボットは整列済みデータで最悪計算量O(n^2)になり、挿入ソートに負けます。",
+      "ja_reviewed": false,
       "sources": [
         "https://www.cs.princeton.edu/courses/archive/fall13/cos226/lectures/23Quicksort.pdf",
         "https://ics.uci.edu/~kazuhak/notes/ics-46/topic-sorting/en-US/"
@@ -181,9 +231,14 @@
       "title_jp": "ダイクストラ vs A*、どちらが速く見つける？",
       "hook_jp": "片方は全方位、片方は「勘」を使う。",
       "choices": ["A. Dijkstra", "B. A*", "C. Same"],
+      "choices_en": ["A. Dijkstra", "B. A*", "C. Same"],
+      "choices_ja": ["A. ダイクストラ", "B. A*", "C. 同じ"],
       "answer": "B",
       "simulation_spec": {"template": "a3_astar_vs_dijkstra"},
       "explanation": "Heuristic định hướng tìm kiếm; số ô lấy từ mô phỏng",
+      "explanation_en": "An admissible heuristic guides A* toward the goal so it explores far fewer cells while keeping the shortest path.",
+      "explanation_ja": "A*はゴールまでの推定距離を使うため、最短経路を保ったまま探索マスを大幅に減らせます。",
+      "ja_reviewed": false,
       "sources": [
         "https://redblobgames.com/pathfinding/a-star/introduction.html",
         "https://theory.stanford.edu/~amitp/GameProgramming/AStarComparison.html"
@@ -198,9 +253,14 @@
       "title_jp": "最短の道が最速とは限らない",
       "hook_jp": "泥を突っ切る？遠回りする？",
       "choices": ["A. Straight", "B. Around", "C. Depends"],
+      "choices_en": ["A. Straight", "B. Around", "C. Depends"],
+      "choices_ja": ["A. 直進", "B. 遠回り", "C. コスト次第"],
       "answer": "C",
       "simulation_spec": {"template": "a4_bfs_vs_dijkstra_mud"},
       "explanation": "BFS coi mọi ô như nhau",
+      "explanation_en": "BFS counts steps equally, whereas Dijkstra accounts for terrain cost and routes around heavy mud.",
+      "explanation_ja": "BFSは全マスを同じ重みで数えますが、ダイクストラは移動コストを見て泥を避けます。",
+      "ja_reviewed": false,
       "sources": [
         "https://redblobgames.com/pathfinding/a-star/introduction.html",
         "https://web.stanford.edu/class/archive/cs/cs106b/cs106b.1262/lectures/27-dijkstra/"
@@ -215,9 +275,14 @@
       "title_jp": "ハノイの塔64枚、いつ終わる？",
       "hook_jp": "1秒に1手。簡単そうでしょ？",
       "choices": ["A. Hours", "B. Thousands of years", "C. Hundreds of billions of years"],
+      "choices_en": ["A. Hours", "B. Thousands of years", "C. Hundreds of billions of years"],
+      "choices_ja": ["A. 数時間", "B. 数千年", "C. 数千億年"],
       "answer": "C",
       "simulation_spec": {"template": "a5_hanoi", "disks": 64},
       "explanation": "Mỗi đĩa thêm gấp đôi số bước",
+      "explanation_en": "Each extra disk doubles the required moves, reaching 2^64 - 1 steps (~585 billion years).",
+      "explanation_ja": "円盤が1枚増えるごとに手数が2倍になり、64枚では約5850億年かかります。",
+      "ja_reviewed": false,
       "sources": [
         "https://en.wikipedia.org/wiki/Tower_of_Hanoi",
         "https://sites.science.oregonstate.edu/math_reu/proceedings/REU_Proceedings/Proceedings2010/2010MerrillVan.pdf"
@@ -232,9 +297,14 @@
       "title_jp": "27から始めると大変なことに",
       "hook_jp": "偶数なら半分、奇数なら3倍して1足す。",
       "choices": ["A. ~10 steps", "B. ~30 steps", "C. >100 steps"],
+      "choices_en": ["A. ~10 steps", "B. ~30 steps", "C. >100 steps"],
+      "choices_ja": ["A. 約10手", "B. 約30手", "C. 100手以上"],
       "answer": "C",
       "simulation_spec": {"template": "a6_collatz", "start": 27},
       "explanation": "Chưa ai chứng minh mọi số đều về 1",
+      "explanation_en": "Starting at 27 takes 111 steps and peaks at 9,232; whether every integer reaches 1 remains unproven.",
+      "explanation_ja": "27は最大9,232まで上昇し111手かかります。すべての数が1に届くかは未解決問題です。",
+      "ja_reviewed": false,
       "sources": [
         "https://mathworld.wolfram.com/CollatzConjecture.html",
         "https://www.wikipedia.org/wiki/Collatz_problem"
@@ -249,9 +319,14 @@
       "title_jp": "41人の輪、3人ごとに脱落。最後まで残る席は？",
       "hook_jp": "始まる前に席を選んで。",
       "choices": ["A. 1", "B. 31", "C. 41"],
+      "choices_en": ["A. 1", "B. 31", "C. 41"],
+      "choices_ja": ["A. 1番", "B. 31番", "C. 41番"],
       "answer": "B",
       "simulation_spec": {"template": "a7_josephus", "n": 41, "k": 3},
       "explanation": "Công thức truy hồi Josephus",
+      "explanation_en": "The Josephus recurrence shifts the surviving seat step by step, landing on seat 31.",
+      "explanation_ja": "ヨセフスの漸化式により、41人・3人ごとのルールでは31番の席が最後に残ります。",
+      "ja_reviewed": false,
       "sources": [
         "https://en.wikipedia.org/wiki/Josephus_problem",
         "https://www.rose-hulman.edu/class/csse/csse473/201540/Slides/Day19-MiscDecreaseAndConquer-Nim.pdf"
@@ -266,9 +341,14 @@
       "title_jp": "8人のクイーン、置き方は何通り？",
       "hook_jp": "コンピュータが戻りながら探す。",
       "choices": ["A. 1", "B. 12", "C. 92"],
+      "choices_en": ["A. 1", "B. 12", "C. 92"],
+      "choices_ja": ["A. 1通り", "B. 12通り", "C. 92通り"],
       "answer": "C",
       "simulation_spec": {"template": "a8_nqueens", "n": 8},
       "explanation": "Cắt nhánh sớm thay vì thử hết",
+      "explanation_en": "Backtracking prunes invalid columns and diagonals early, finding all 92 solutions.",
+      "explanation_ja": "バックトラッキングで衝突を早期に枝刈りすると、全92通りの解が見つかります。",
+      "ja_reviewed": false,
       "sources": [
         "https://en.wikipedia.org/wiki/N_queens",
         "https://www.johndcook.com/blog/tag/chess/page/2"
@@ -283,9 +363,14 @@
       "title_jp": "一直線が一番遅い？",
       "hook_jp": "スタートもゴールも同じ3本の坂。",
       "choices": ["A. Straight", "B. Cycloid", "C. Equal"],
+      "choices_en": ["A. Straight", "B. Cycloid", "C. Equal"],
+      "choices_ja": ["A. 直線", "B. 曲線", "C. 同時"],
       "answer": "B",
       "simulation_spec": {"template": "v1_brachistochrone", "dx_m": 2.0, "dy_m": 1.0},
       "explanation": "Dốc đầu lớn để lấy tốc độ sớm",
+      "explanation_en": "The curve drops steeply first and gains speed early. No friction.",
+      "explanation_ja": "曲線は最初に急降下して早く加速します（摩擦なし）。",
+      "ja_reviewed": false,
       "sources": [
         "https://mathworld.wolfram.com/BrachistochroneProblem.html",
         "https://arxiv.org/pdf/math-ph/0611055"
@@ -300,9 +385,14 @@
       "title_jp": "ぶつかる回数がπになる？",
       "hook_jp": "カチカチを数えると…",
       "choices": ["A. Random", "B. Digits of pi", "C. Mass ratio"],
+      "choices_en": ["A. Random", "B. Digits of pi", "C. Mass ratio"],
+      "choices_ja": ["A. ランダム", "B. 円周率πの桁", "C. 質量比"],
       "answer": "B",
       "simulation_spec": {"template": "v2_galperin_pi", "mass_ratio": 100},
       "explanation": "Quỹ đạo trong không gian vận tốc nằm trên đường tròn",
+      "explanation_en": "Elastic collisions map to reflections on a circle in velocity space, counting out the digits of pi.",
+      "explanation_ja": "弾性衝突が速度空間の円上の反射に対応するため、衝突回数が円周率πの桁と一致します。",
+      "ja_reviewed": false,
       "sources": [
         "https://mathworld.wolfram.com/GalperinsBilliards.html",
         "https://arxiv.org/abs/1712.06698v2"
@@ -317,9 +407,14 @@
       "title_jp": "落とす球と撃ち出す球、先に着くのは？",
       "hook_jp": "同じ高さから同時に。",
       "choices": ["A. Dropped", "B. Shot", "C. Same time"],
+      "choices_en": ["A. Dropped", "B. Shot", "C. Same time"],
+      "choices_ja": ["A. 落とす球", "B. 撃ち出す球", "C. 同時"],
       "answer": "C",
       "simulation_spec": {"template": "v3_drop_vs_shoot"},
       "explanation": "Chuyển động ngang và dọc độc lập",
+      "explanation_en": "Horizontal and vertical motion are independent under gravity, so both hit the ground together.",
+      "explanation_ja": "水平方向と鉛直方向の運動は独立しているため、2つの球は同時に着地します。",
+      "ja_reviewed": false,
       "sources": [
         "https://openstax.org/books/physics/pages/5-3-projectile-motion",
         "https://animations.physics.unsw.edu.au/jw/projectiles.htm"
@@ -334,9 +429,14 @@
       "title_jp": "ハンマーと羽、月ではどっちが先？",
       "hook_jp": "実際に月で試した。",
       "choices": ["A. Hammer", "B. Feather", "C. Same time"],
+      "choices_en": ["A. Hammer", "B. Feather", "C. Same time"],
+      "choices_ja": ["A. ハンマー", "B. 羽", "C. 同時"],
       "answer": "C",
       "simulation_spec": {"template": "v4_moon_drop"},
       "explanation": "Gia tốc không phụ thuộc khối lượng",
+      "explanation_en": "Without air resistance, gravitational acceleration is identical regardless of mass.",
+      "explanation_ja": "空気抵抗のない真空では、質量に関係なく同じ加速度で同時に落ちます。",
+      "ja_reviewed": false,
       "sources": [
         "https://nssdc.gsfc.nasa.gov/planetary/lunar/apollo_15_feather_drop.html",
         "https://science.nasa.gov/?p=142482"
@@ -351,9 +451,14 @@
       "title_jp": "45度が最適とは限らない",
       "hook_jp": "高さ10mの塔から投げると？",
       "choices": ["A. 30°", "B. 45°", "C. 60°"],
+      "choices_en": ["A. 30°", "B. 45°", "C. 60°"],
+      "choices_ja": ["A. 30度", "B. 45度", "C. 60度"],
       "answer": "A",
       "simulation_spec": {"template": "v5_elevated_throw", "height_m": 10.0, "v_ms": 10.0},
       "explanation": "Ở trên cao đã có sẵn thời gian bay nên ưu tiên vận tốc ngang",
+      "explanation_en": "Starting higher already gives extra hang time, so a shallower ~30 degree launch maximizes horizontal speed.",
+      "explanation_ja": "高い位置から投げると滞空時間に余裕があるため、約30度で水平速度を稼ぐほうが遠くへ飛びます。",
+      "ja_reviewed": false,
       "sources": [
         "https://openstax.org/books/university-physics-volume-1/pages/4-3-projectile-motion",
         "https://phys.libretexts.org/Courses/Martin_Luther_College/MLC_-_Physical_Science/02%3A_Motion/2.03%3A_Falling_Objects/2.3.01%3A_Projectile_Motion"
@@ -368,9 +473,14 @@
       "title_jp": "バラバラの振り子がまた揃う",
       "hook_jp": "15本の振り子、60秒後に注目。",
       "choices": ["A. Never", "B. 60 seconds", "C. 10 minutes"],
+      "choices_en": ["A. Never", "B. 60 seconds", "C. 10 minutes"],
+      "choices_ja": ["A. 揃わない", "B. 60秒後", "C. 10分後"],
       "answer": "B",
       "simulation_spec": {"template": "v6_pendulum_wave", "count": 15, "cycle_s": 60},
       "explanation": "Chu kỳ khác nhau một chút, cùng ước chung 60 s",
+      "explanation_en": "Each pendulum completes 51 + i oscillations in 60 seconds, so all 15 align again at 60s.",
+      "explanation_ja": "各振り子の周期がわずかに異なり、60秒でちょうど整数回振動して再び一列に揃います。",
+      "ja_reviewed": false,
       "sources": [
         "https://demonstrations.wolfram.com/PendulumWaves/"
       ]
@@ -384,9 +494,14 @@
       "title_jp": "0.001度の違いが運命を変える",
       "hook_jp": "見た目は同じ2つの二重振り子。",
       "choices": ["A. Always same", "B. Slightly off", "C. Completely different"],
+      "choices_en": ["A. Always same", "B. Slightly off", "C. Completely different"],
+      "choices_ja": ["A. ずっと同じ", "B. 少しずれる", "C. 全く別の動き"],
       "answer": "C",
       "simulation_spec": {"template": "v7_double_pendulum", "delta_deg": 0.001},
       "explanation": "Nhạy với điều kiện đầu; góc nhỏ thì không hỗn loạn",
+      "explanation_en": "A double pendulum is chaotic at large angles: a tiny 0.001 degree offset diverges completely.",
+      "explanation_ja": "二重振り子は初期条件に極めて敏感なカオス系のため、0.001度の差で全く別の軌道になります。",
+      "ja_reviewed": false,
       "sources": [
         "https://sciencedemonstrations.fas.harvard.edu/presentations/chaotic-pendulum",
         "https://demonstrations.wolfram.com/DoublePendulum/"
@@ -401,9 +516,14 @@
       "title_jp": "どこに撃っても同じ点を通る",
       "hook_jp": "好きな方向に撃ってみて。",
       "choices": ["A. Random", "B. Other focus", "C. Back to start"],
+      "choices_en": ["A. Random", "B. Other focus", "C. Back to start"],
+      "choices_ja": ["A. ランダム", "B. もう一つの焦点", "C. 元の位置"],
       "answer": "B",
       "simulation_spec": {"template": "v8_elliptical_billiards", "balls": 100},
       "explanation": "Tính chất phản xạ của elip",
+      "explanation_en": "By the reflective property of an ellipse, any ray from one focus bounces straight through the other focus.",
+      "explanation_ja": "楕円の反射性質により、一方の焦点から出た球は1回反射して必ずもう一方の焦点を通ります。",
+      "ja_reviewed": false,
       "sources": [
         "https://mathworld.wolfram.com/Billiards.html",
         "https://pi.math.cornell.edu/~mec/Summer2009/Remus/lesson2.html"
