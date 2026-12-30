@@ -107,9 +107,9 @@ def test_layer1_clean_topic_online_and_offline(monkeypatch: pytest.MonkeyPatch) 
         region="US",
         niche="calm productivity",
     )
-    assert offline.decision == "passed"
-    assert offline.safety_score >= 90
-    assert offline.rpm_score >= 70
+    assert offline.decision == "needs_review"
+    assert offline.safety_score == 0
+    assert "ai_audit_unavailable" in offline.policy_flags
     assert set(offline.suggested_markets) == {"US", "JP", "VN"}
 
 
@@ -142,16 +142,16 @@ def test_layer2_script_compliance_hard_block_repetition_and_clean(
     assert dup_verdict.decision == "needs_revision"
     assert "repetitive_topic" in dup_verdict.policy_flags
 
-    # Clean script passes
+    # Offline check fails closed to needs_review when Gemini is unavailable
     ok_verdict = audit_script_compliance(
         clean_sb,
         language="en",
         market_region="US",
         recent_titles=["Morning Tea Habits in Kyoto"],
     )
-    assert ok_verdict.decision == "passed"
-    assert ok_verdict.safety_score >= 90
-    assert ok_verdict.policy_flags == []
+    assert ok_verdict.decision == "needs_review"
+    assert ok_verdict.safety_score == 0
+    assert "ai_audit_unavailable" in ok_verdict.policy_flags
 
 
 def test_layer3_smart_auto_gate() -> None:
