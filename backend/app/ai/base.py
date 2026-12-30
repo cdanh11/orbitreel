@@ -80,3 +80,4 @@ class StoryboardResult(BaseModel):
     music_mood: str = "chill"
     scenes: list[SceneDraft] = Field(default_factory=list)
     social_package: SocialPackage
+    is_fallback: bool = False
