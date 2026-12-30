@@ -17,13 +17,14 @@ from app.services.flow_topic_evaluator import EvaluatedTopicCandidate
 def _build_test_client() -> TestClient:
     test_app = FastAPI()
     test_app.include_router(flow_studio_routes.router, prefix="/api")
-    return TestClient(test_app)
+    return TestClient(test_app, headers={"X-API-Key": "test-flow-key"})
 
 
 @pytest.fixture
 def isolated_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     store_file = tmp_path / "flow_series_packs.json"
     config_file = tmp_path / "flow_studio_config.json"
+    monkeypatch.setattr(get_settings(), "api_auth_token", "test-flow-key")
     monkeypatch.setattr(flow_prompt_studio, "_default_store_path", lambda: store_file)
     monkeypatch.setattr(flow_prompt_studio, "_default_config_path", lambda: config_file)
     return store_file
