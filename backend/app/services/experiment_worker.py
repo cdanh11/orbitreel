@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -9,6 +10,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.core import ffmpeg as ff
 from app.core.config import get_settings
 from app.core.db import SessionLocal
 from app.models import (
@@ -24,7 +26,10 @@ from app.models import (
     ProductionProject,
     ProjectStatus,
 )
+from app.publishers.youtube import _compute_file_sha256
 from app.render.experiment_engine import render_experiment_video
+from app.render.formats import get_format
+from app.render.satisfying_engine import render_satisfying_video
 from app.render.voice_verified import _measure_mean_volume_db
 from app.services.mcn import compute_next_golden_slot
 from app.services.production_engine import (
@@ -33,10 +38,22 @@ from app.services.production_engine import (
     transition_job_state,
 )
 from app.services.research_brain import check_creative_duplicate
+from app.services.satisfying_brain import generate_packaging_options
 from app.services.studio_publish import (
     publish_project_output_idempotent,
     verify_output_file_sha256,
 )
+
+
+def _is_satisfying_template(template: str | None) -> bool:
+    """Return True when template names a registered satisfying physics format."""
+    if not template:
+        return False
+    try:
+        get_format(template)
+        return True
+    except ValueError:
+        return False
 
 
 def _get_job_meta(session: Session, job_id: int) -> dict[str, Any]:
@@ -234,22 +251,102 @@ def build_experiment_worker(
         brief = dict(proj.brief_json or {})
         seed = int(brief.get("seed", meta.get("seed", 101)))
         spec = dict(brief.get("simulation_spec") or {})
+        tpl = str(spec.get("template") or "").strip()
         base_out = output_root or Path(get_settings().out_dir)
         render_dir = base_out / f"exp_job_{job.id}"
-        res = render_experiment_video(spec, seed=seed, output_dir=render_dir)
 
-        out = Output(
-            job_id=job.id,
-            channel_id=job.channel_id,
-            path=str(res.video_path),
-            caption_text=proj.title,
-            hashtags=[proj.pillar, "shorts"],
-            duration_s=res.duration_s,
-            seed=seed,
-            content_sha256=res.content_sha256,
-            status=OutputStatus.DRAFT.value,
-            social_package=proj.social_package or {},
-        )
+        if _is_satisfying_template(tpl):
+            render_dir.mkdir(parents=True, exist_ok=True)
+            out_video_path = render_dir / f"{tpl}_seed_{seed}.mp4"
+            video_path, sim_stats, qa_report = render_satisfying_video(
+                tpl,
+                seed=seed,
+                out_path=out_video_path,
+                width=int(spec.get("width", 1080)),
+                height=int(spec.get("height", 1920)),
+                fps=int(spec.get("fps", 60)),
+                duration_s=float(spec.get("duration_s", 20.0)),
+            )
+            pkg = generate_packaging_options(
+                video_path,
+                tpl,
+                proj.language,
+                sim_stats,
+                render_dir,
+            )
+            candidates = list(pkg.get("candidates") or [])
+            title_options = [str(c.get("title") or "") for c in candidates]
+            thumbnail_options = [str(c.get("thumbnail_path") or "") for c in candidates]
+
+            social_pkg = dict(proj.social_package or {})
+            social_pkg["variant"] = tpl
+            social_pkg["family"] = pkg.get("family")
+            if spec.get("palette"):
+                social_pkg["palette"] = spec["palette"]
+            if spec.get("harmonic_scale"):
+                social_pkg["harmonic_scale"] = spec["harmonic_scale"]
+            social_pkg["seed"] = seed
+            social_pkg["candidates"] = candidates
+            social_pkg["title_options"] = title_options
+            social_pkg["thumbnail_options"] = thumbnail_options
+            social_pkg["selected_option_index"] = 0
+            if candidates:
+                first = candidates[0]
+                proj.title = str(first.get("title") or proj.title)[:200]
+                yt = dict(social_pkg.get("youtube") or {})
+                yt["title"] = str(first.get("title") or yt.get("title") or proj.title)[:100]
+                yt["caption"] = str(first.get("description") or yt.get("caption") or "")
+                yt["hashtags"] = list(first.get("hashtags") or yt.get("hashtags") or [])
+                yt["thumbnail_path"] = str(first.get("thumbnail_path") or "")
+                social_pkg["youtube"] = yt
+            proj.social_package = social_pkg
+
+            proj.qa_report = {
+                "qa_type": "physics_qa",
+                "variant": tpl,
+                "seed": seed,
+                "passed": bool(qa_report.passed),
+                "checks": dict(qa_report.checks),
+                "metrics": dict(qa_report.metrics),
+                "failures": list(qa_report.failures),
+                "sim_stats": asdict(sim_stats),
+            }
+
+            try:
+                duration_s = float(ff.probe(video_path).duration)
+            except Exception:
+                duration_s = float(spec.get("duration_s", 20.0))
+
+            out = Output(
+                job_id=job.id,
+                channel_id=job.channel_id,
+                path=str(video_path),
+                thumbnail_path=thumbnail_options[0] if thumbnail_options else None,
+                caption_text=proj.title,
+                hashtags=list(
+                    (social_pkg.get("youtube") or {}).get("hashtags")
+                    or [proj.pillar, "shorts"]
+                ),
+                duration_s=duration_s,
+                seed=seed,
+                content_sha256=_compute_file_sha256(video_path),
+                status=OutputStatus.DRAFT.value,
+                social_package=proj.social_package or {},
+            )
+        else:
+            res = render_experiment_video(spec, seed=seed, output_dir=render_dir)
+            out = Output(
+                job_id=job.id,
+                channel_id=job.channel_id,
+                path=str(res.video_path),
+                caption_text=proj.title,
+                hashtags=[proj.pillar, "shorts"],
+                duration_s=res.duration_s,
+                seed=seed,
+                content_sha256=res.content_sha256,
+                status=OutputStatus.DRAFT.value,
+                social_package=proj.social_package or {},
+            )
         session.add(out)
         session.flush()
         proj.output_id = out.id
@@ -267,6 +364,38 @@ def build_experiment_worker(
             raise RuntimeError(f"Output {proj.output_id} not found")
 
         verify_output_file_sha256(out)
+
+        brief = dict(proj.brief_json or {})
+        spec = dict(brief.get("simulation_spec") or {})
+        tpl = str(spec.get("template") or "").strip()
+        qa = dict(proj.qa_report or {})
+        is_satisfying_qa = (qa.get("qa_type") == "physics_qa") or _is_satisfying_template(tpl)
+
+        if is_satisfying_qa:
+            if qa.get("passed") is not True:
+                raise RuntimeError(
+                    f"Satisfying physics QA failed: {qa.get('failures') or qa}"
+                )
+            session.add(
+                EditorialAudit(
+                    project_id=proj.id,
+                    stage="physics_qa",
+                    topic_score=0,
+                    rpm_score=0,
+                    safety_score=0,
+                    policy_flags=["awaiting_human_review"],
+                    decision="needs_review",
+                    reasoning="Đã kiểm 6-gate Physics QA và SHA-256; chờ người duyệt.",
+                    content_sha256=out.content_sha256,
+                )
+            )
+            proj.qa_report = {
+                **qa,
+                "editorial_decision": "needs_review",
+            }
+            session.commit()
+            return ProductionState.QA_PASSED
+
         proof_file = Path(out.path).parent / "proof.json"
         if not proof_file.is_file():
             raise RuntimeError(f"Missing proof.json beside {out.path}")
