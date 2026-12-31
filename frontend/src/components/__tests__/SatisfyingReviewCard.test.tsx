@@ -1,0 +1,152 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { PHYSICS_QA_GATES, SatisfyingReviewCard } from '../SatisfyingReviewCard'
+import type { ProductionProject } from '../../lib/api'
+
+afterEach(() => {
+  cleanup()
+})
+
+function makeProject(overrides: Partial<ProductionProject> = {}): ProductionProject {
+  return {
+    id: 101,
+    channel_id: 1,
+    channel_name: 'Physics ASMR US',
+    title: 'Pendulum Wave Chimes #42',
+    content_type: 'satisfying_physics',
+    source_mode: 'satisfying',
+    status: 'awaiting_review',
+    progress: 100,
+    language: 'en',
+    aspect_ratio: '9:16',
+    approval_mode: 'manual',
+    voice_enabled: false,
+    brief_json: {},
+    input_assets: [],
+    input_asset_urls: [],
+    audience_analysis: {},
+    script_json: {},
+    social_package: {
+      title_options: [
+        'Hypnotic Pendulum Wave Chimes',
+        'Wait For The Final Harmonic Sync',
+        '60FPS Pure Physics ASMR Loop',
+      ],
+      thumbnail_options: [
+        '/api/outputs/thumb-0.jpg',
+        '/api/outputs/thumb-1.jpg',
+        '/api/outputs/thumb-2.jpg',
+      ],
+      selected_option_index: 0,
+    },
+    qa_report: {
+      passed: true,
+      checks: {
+        ball_conservation: true,
+        no_interpenetration: true,
+        no_stuck_bodies: true,
+        no_frozen_screen: true,
+        audio_lufs_and_peak: true,
+        native_resolution_fps: true,
+      },
+    },
+    output_id: 55,
+    music_id: null,
+    media_url: '/api/outputs/pendulum-101.mp4',
+    thumbnail_url: '/api/outputs/thumb-0.jpg',
+    error: null,
+    created_at: '2026-12-31T00:00:00Z',
+    updated_at: '2026-12-31T00:00:00Z',
+    scenes: [],
+    ...overrides,
+  }
+}
+
+describe('SatisfyingReviewCard', () => {
+  it('disables Approve button before video ended event even when reason is filled', () => {
+    const onApprove = vi.fn()
+    render(<SatisfyingReviewCard project={makeProject()} onApprove={onApprove} />)
+
+    expect(screen.getByText('Watch full video to unlock Approve')).toBeTruthy()
+
+    const reasonInput = screen.getByLabelText('Approval reason')
+    fireEvent.change(reasonInput, { target: { value: 'Looks clean and synced' } })
+
+    const approveBtn = screen.getByRole('button', { name: 'Approve' }) as HTMLButtonElement
+    expect(approveBtn.disabled).toBe(true)
+    fireEvent.click(approveBtn)
+    expect(onApprove).not.toHaveBeenCalled()
+  })
+
+  it('enables Approve and invokes onApprove after video ended event and reason entry', async () => {
+    const onApprove = vi.fn()
+    const { container } = render(<SatisfyingReviewCard project={makeProject()} onApprove={onApprove} />)
+
+    const video = container.querySelector('video')
+    expect(video).toBeTruthy()
+    fireEvent.ended(video!)
+
+    expect(screen.getByText('Watched to end')).toBeTruthy()
+
+    const approveBtn = screen.getByRole('button', { name: 'Approve' }) as HTMLButtonElement
+    // Still disabled without reason
+    expect(approveBtn.disabled).toBe(true)
+
+    const reasonInput = screen.getByLabelText('Approval reason')
+    fireEvent.change(reasonInput, { target: { value: '  Approved after full watch  ' } })
+
+    expect(approveBtn.disabled).toBe(false)
+    fireEvent.click(approveBtn)
+
+    await waitFor(() => {
+      expect(onApprove).toHaveBeenCalledTimes(1)
+      expect(onApprove).toHaveBeenCalledWith(101, 'Approved after full watch')
+    })
+  })
+
+  it('invokes onSelectPackage when clicking a title/thumbnail option', async () => {
+    const onApprove = vi.fn()
+    const onSelectPackage = vi.fn()
+    render(
+      <SatisfyingReviewCard
+        project={makeProject()}
+        onApprove={onApprove}
+        onSelectPackage={onSelectPackage}
+      />,
+    )
+
+    const secondOption = screen.getByTestId('package-option-1')
+    fireEvent.click(secondOption)
+
+    await waitFor(() => {
+      expect(onSelectPackage).toHaveBeenCalledTimes(1)
+      expect(onSelectPackage).toHaveBeenCalledWith(101, 1)
+    })
+  })
+
+  it('renders all 6 physics QA gate badges accurately', () => {
+    const project = makeProject({
+      qa_report: {
+        passed: false,
+        checks: {
+          ball_conservation: true,
+          no_interpenetration: false,
+          no_stuck_bodies: true,
+          no_frozen_screen: true,
+          audio_lufs_and_peak: false,
+          native_resolution_fps: true,
+        },
+      },
+    })
+
+    render(<SatisfyingReviewCard project={project} onApprove={vi.fn()} />)
+
+    expect(PHYSICS_QA_GATES).toHaveLength(6)
+    expect(screen.getByTestId('qa-gate-ball_conservation').textContent).toContain('PASS')
+    expect(screen.getByTestId('qa-gate-no_interpenetration').textContent).toContain('FAIL')
+    expect(screen.getByTestId('qa-gate-no_stuck_bodies').textContent).toContain('PASS')
+    expect(screen.getByTestId('qa-gate-no_frozen_screen').textContent).toContain('PASS')
+    expect(screen.getByTestId('qa-gate-audio_lufs_and_peak').textContent).toContain('FAIL')
+    expect(screen.getByTestId('qa-gate-native_resolution_fps').textContent).toContain('PASS')
+  })
+})
