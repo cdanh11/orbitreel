@@ -12,10 +12,11 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import get_settings
 from app.core.db import get_session
+from app.core.security import require_api_key
 from app.models import (
     ApprovalMode,
     Channel,
@@ -201,6 +202,20 @@ class ScriptPatchRequest(BaseModel):
 
 class RejectProjectRequest(BaseModel):
     reason: str = ""
+
+
+class SatisfyingProduceRequest(BaseModel):
+    channel_id: int
+    preferred_variant: str | None = None
+    seed: int | None = None
+    width: int = Field(default=1080, ge=120, le=3840)
+    height: int = Field(default=1920, ge=120, le=3840)
+    fps: int = Field(default=60, ge=10, le=120)
+    duration_s: float = Field(default=20.0, ge=1.0, le=120.0)
+
+
+class SelectPackageRequest(BaseModel):
+    option_index: int = Field(..., ge=0)
 
 
 def _path_to_media_url(path_str: str | None) -> str | None:
@@ -646,6 +661,76 @@ def scan_inbox(
     )
 
 
+@router.get("/satisfying/formats", dependencies=[Depends(require_api_key)])
+def get_satisfying_formats() -> dict[str, Any]:
+    from app.render.formats import list_formats
+
+    formats = [
+        {
+            "name": fmt.name,
+            "family": fmt.family,
+            "description": fmt.description,
+            "default_palette": [list(c) for c in fmt.default_palette],
+        }
+        for fmt in list_formats()
+    ]
+    return {"formats": formats}
+
+
+@router.post("/satisfying/produce", dependencies=[Depends(require_api_key)])
+def produce_satisfying(
+    payload: SatisfyingProduceRequest,
+    session: Session = Depends(get_session),
+) -> dict[str, Any]:
+    ch = session.get(Channel, payload.channel_id)
+    if ch is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy kênh")
+
+    from app.satisfying import produce_satisfying_project
+
+    factory = sessionmaker(bind=session.get_bind(), autoflush=False, expire_on_commit=False)
+    try:
+        plan, job, proj = produce_satisfying_project(
+            factory,
+            channel_id=payload.channel_id,
+            preferred_variant=payload.preferred_variant,
+            seed=payload.seed,
+            width=payload.width,
+            height=payload.height,
+            fps=payload.fps,
+            duration_s=payload.duration_s,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    db_proj = session.get(ProductionProject, proj.id)
+    if db_proj is None:
+        raise HTTPException(status_code=500, detail="Không tìm thấy dự án vừa tạo")
+    return {
+        "project": _to_project_out(db_proj, session),
+        "plan": plan.model_dump(),
+        "qa_report": db_proj.qa_report or {},
+        "job_id": job.id,
+        "step_state": job.step_state,
+    }
+
+
+@router.get("/satisfying/weekly-report", dependencies=[Depends(require_api_key)])
+def get_satisfying_weekly_report(
+    channel_id: int = Query(...),
+    session: Session = Depends(get_session),
+) -> dict[str, Any]:
+    ch = session.get(Channel, channel_id)
+    if ch is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy kênh")
+
+    from app.services.satisfying_brain import build_weekly_format_report
+
+    return build_weekly_format_report(session, channel_id)
+
+
 @router.get("/{project_id}", response_model=ProjectOut)
 def get_project(project_id: int, session: Session = Depends(get_session)) -> ProjectOut:
     project = session.get(ProductionProject, project_id)
@@ -803,6 +888,58 @@ async def upload_scene_asset(
 
 class ApproveProjectRequest(BaseModel):
     reason: str = Field(..., min_length=1, max_length=1000)
+
+
+@router.post(
+    "/{project_id}/select-package",
+    response_model=ProjectOut,
+    dependencies=[Depends(require_api_key)],
+)
+def select_project_package(
+    project_id: int,
+    payload: SelectPackageRequest,
+    session: Session = Depends(get_session),
+) -> ProjectOut:
+    project = session.get(ProductionProject, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy dự án")
+
+    pkg = dict(project.social_package or {})
+    candidates = list(pkg.get("candidates") or [])
+    if not candidates or payload.option_index >= len(candidates):
+        max_idx = max(0, len(candidates) - 1)
+        raise HTTPException(
+            status_code=422,
+            detail=f"option_index={payload.option_index} out of range (0..{max_idx})",
+        )
+
+    chosen = dict(candidates[payload.option_index])
+    pkg["selected_option_index"] = payload.option_index
+    chosen_title = str(chosen.get("title") or project.title)
+    project.title = chosen_title[:200]
+
+    yt = dict(pkg.get("youtube") or {})
+    yt["title"] = chosen_title[:100]
+    if chosen.get("description") is not None:
+        yt["caption"] = str(chosen["description"])
+    if chosen.get("hashtags") is not None:
+        yt["hashtags"] = list(chosen["hashtags"])
+    if chosen.get("thumbnail_path") is not None:
+        yt["thumbnail_path"] = str(chosen["thumbnail_path"])
+    pkg["youtube"] = yt
+    project.social_package = pkg
+
+    if project.output_id:
+        out = session.get(Output, project.output_id)
+        if out is not None:
+            out.social_package = pkg
+            out.caption_text = project.title
+            if chosen.get("thumbnail_path"):
+                out.thumbnail_path = str(chosen["thumbnail_path"])
+
+    session.commit()
+    session.refresh(project)
+    return _to_project_out(project, session)
 
 
 @router.post("/{project_id}/approve", response_model=ProjectOut)
