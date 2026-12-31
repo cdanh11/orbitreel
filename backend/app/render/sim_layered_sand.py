@@ -468,10 +468,12 @@ def render_sand_variant(
     )
     valve_open = False
 
-    # Lifecycle schedule: sparse -> dense -> climax -> stratified rest -> bottom valve drain
+    # Lifecycle schedule: sparse -> dense -> climax -> stratified rest (<=0.4s) -> valve drain
     total_grains = 420
-    t_pour_end = 0.42 * duration_s
-    t_drain_start = 0.50 * duration_s
+    drain_window = min(0.48 * duration_s, 3.8)
+    settle_window = min(0.06 * duration_s, 0.4)
+    t_drain_start = duration_s - drain_window
+    t_pour_end = t_drain_start - settle_window
     n_frames = max(1, int(round(duration_s * float(fps))))
 
     grains: list[_Grain] = []
@@ -506,11 +508,14 @@ def render_sand_variant(
                     space.remove(valve_plug)
                     valve_open = True
 
-                valve_open_frac = (
-                    min(1.0, (sim_time - t_drain_start) / (0.06 * duration_s))
-                    if sim_time >= t_drain_start
-                    else 0.0
-                )
+                # Smoothly open valve at t_drain_start, and close back to frame 0 in final 0.5s
+                t_close_start = duration_s - 0.5
+                if sim_time < t_drain_start:
+                    valve_open_frac = 0.0
+                elif sim_time < t_close_start or len(grains) > 0:
+                    valve_open_frac = min(1.0, (sim_time - t_drain_start) / 0.35)
+                else:
+                    valve_open_frac = max(0.0, 1.0 - (sim_time - t_close_start) / 0.45)
 
                 # Spawn grains in crisp color bands up to total_grains
                 nozzles: list[tuple[float, float, tuple[int, int, int]]] = []
