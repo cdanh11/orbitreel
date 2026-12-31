@@ -370,13 +370,13 @@ def _build_spawn_schedule(
     center = 0.50 * w
     schedule: list[tuple[float, float]] = []
 
-    t_sparse_end = 0.20 * duration_s
-    t_dense_end = 0.42 * duration_s
-    t_climax_end = 0.55 * duration_s
+    t_sparse_end = 0.26 * duration_s
+    t_dense_end = 0.58 * duration_s
+    t_climax_end = 0.78 * duration_s
 
     # Sparse: rhythmic single-ball drops
     t = 0.02 * duration_s
-    sparse_dt = max(0.22, 0.028 * duration_s)
+    sparse_dt = max(0.24, 0.035 * duration_s)
     while t < t_sparse_end:
         span = 0.025 if variant == "galton_classic_pins" else 0.18
         jitter = rng.uniform(-span, span) * w
@@ -384,23 +384,27 @@ def _build_spawn_schedule(
         t += sparse_dt
 
     # Dense: accelerating cascade
-    dense_dt = max(0.11, 0.014 * duration_s)
+    dense_dt = max(0.15, 0.020 * duration_s)
     while t < t_dense_end:
         span = 0.04 if variant == "galton_classic_pins" else 0.24
         jitter = rng.uniform(-span, span) * w
         schedule.append((t, center + jitter))
         t += dense_dt
 
-    # Climax: dual-stream burst
-    climax_dt = max(0.09, 0.011 * duration_s)
+    # Climax: peak cascade
+    climax_dt = (
+        max(0.13, 0.016 * duration_s)
+        if variant == "galton_classic_pins"
+        else max(0.18, 0.022 * duration_s)
+    )
     while t < t_climax_end:
         if variant == "galton_classic_pins":
             x_off = rng.uniform(-0.05, 0.05) * w
             schedule.append((t, center + x_off))
         else:
             schedule.append((t, center - 0.18 * w + rng.uniform(-0.06, 0.06) * w))
-            if t + 0.03 < t_climax_end:
-                schedule.append((t + 0.03, center + 0.18 * w + rng.uniform(-0.06, 0.06) * w))
+            if t + 0.05 < t_climax_end:
+                schedule.append((t + 0.05, center + 0.18 * w + rng.uniform(-0.06, 0.06) * w))
         t += climax_dt
 
     return schedule
@@ -515,8 +519,8 @@ def render_galton_variant(
     spawn_idx = 0
     spawn_y = 0.04 * float(height)
 
-    t_open = 0.72 * duration_s
-    t_close = 0.96 * duration_s
+    t_open = 0.85 * duration_s
+    t_close = 0.97 * duration_s
 
     balls: list[_BallRecord] = []
     flashes: list[HitFlash] = []
