@@ -584,11 +584,27 @@ export interface ProductionProject {
     [key: string]: unknown
   }
   script_json: Record<string, unknown>
-  social_package: SocialPackage
+  social_package: SocialPackage & {
+    title_options?: string[]
+    thumbnail_options?: string[]
+    selected_option_index?: number
+    candidates?: Array<{
+      title?: string
+      thumbnail?: string
+      thumbnail_path?: string
+      thumbnail_url?: string
+      angle?: string
+    }>
+    [key: string]: unknown
+  }
   qa_report: {
     passed?: boolean
     score?: number
-    checks?: Array<{ name?: string; key?: string; passed?: boolean; status?: string; detail?: string }>
+    checks?:
+      | Record<string, boolean>
+      | Array<{ name?: string; key?: string; passed?: boolean; status?: string; detail?: string }>
+    metrics?: Record<string, unknown>
+    failures?: string[]
     [key: string]: unknown
   }
   output_id: number | null
@@ -2272,4 +2288,62 @@ export const deleteFlowSeries = (packId: string) =>
   api<{ deleted: boolean; id: string }>(`/flow-studio/series/${encodeURIComponent(packId)}`, {
     method: 'DELETE',
   })
+
+// Satisfying Physics Engine (10-Min Admin Review & Format Bandit)
+export interface SatisfyingFormatInfo {
+  name: string
+  family: string
+  description: string
+  default_palette?: number[][]
+}
+
+export interface ProduceSatisfyingInput {
+  channel_id: number
+  preferred_variant?: string | null
+  seed?: number | null
+  width?: number
+  height?: number
+  fps?: number
+  duration_s?: number
+}
+
+export interface WeeklyFormatVariantStats {
+  family: string
+  video_count: number
+  total_views: number
+  avg_retention: number
+  recommendation: 'keep' | 'explore' | 'pause' | 'insufficient_data' | string
+}
+
+export interface WeeklyFormatReport {
+  channel_id: number
+  window_days: number
+  total_videos: number
+  total_views: number
+  avg_retention: number
+  analytics_status: 'insufficient_data' | 'data_driven' | string
+  recommendation: 'keep' | 'explore' | 'pause' | 'insufficient_data' | string
+  variants: Record<string, WeeklyFormatVariantStats>
+}
+
+export const fetchSatisfyingFormats = () =>
+  api<SatisfyingFormatInfo[]>('/projects/satisfying/formats')
+
+export const produceSatisfyingProject = (payload: ProduceSatisfyingInput) =>
+  api<ProductionProject>('/projects/satisfying/produce', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+
+export const selectProjectPackage = (projectId: number, optionIndex: number) =>
+  api<ProductionProject>(`/projects/${projectId}/select-package`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ option_index: optionIndex }),
+  })
+
+export const fetchWeeklyFormatReport = (channelId: number) =>
+  api<WeeklyFormatReport>(`/projects/satisfying/weekly-report?channel_id=${encodeURIComponent(String(channelId))}`)
+
 
