@@ -27,8 +27,11 @@ def test_invalid_variant_raises(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("variant", SAND_VARIANTS)
-def test_sand_variant_passes_physics_qa(variant: str, tmp_path: Path) -> None:
-    out_mp4 = tmp_path / f"{variant}.mp4"
+@pytest.mark.parametrize("duration_s", [8.0, 20.0])
+def test_sand_variant_passes_physics_qa(
+    variant: str, duration_s: float, tmp_path: Path
+) -> None:
+    out_mp4 = tmp_path / f"{variant}_{int(duration_s)}s.mp4"
     result_path, stats = render_sand_variant(
         variant,
         seed=42,
@@ -36,7 +39,7 @@ def test_sand_variant_passes_physics_qa(variant: str, tmp_path: Path) -> None:
         width=360,
         height=640,
         fps=30,
-        duration_s=8.0,
+        duration_s=duration_s,
     )
     assert result_path == out_mp4
     assert result_path.exists()
