@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -11,7 +12,7 @@ from app.services.physics_qa import PhysicsQAReport, PhysicsSimStats
 
 
 def test_satisfying_variants_exported_and_rejects_unknown(tmp_path: Path) -> None:
-    """All 6 satisfying variants are exported and unknown names raise ValueError."""
+    """All 8 satisfying variants are exported and unknown names raise ValueError."""
     assert SATISFYING_VARIANTS == (
         "galton_classic_pins",
         "galton_rotating_windmills",
@@ -19,8 +20,10 @@ def test_satisfying_variants_exported_and_rejects_unknown(tmp_path: Path) -> Non
         "marble_rotating_gears",
         "sand_hourglass_strata",
         "sand_twin_vortex_chambers",
+        "pendulum_wave_chimes",
+        "domino_chain_cascade",
     )
-    with pytest.raises(ValueError, match="Unknown satisfying variant"):
+    with pytest.raises(ValueError):
         render_satisfying_video(
             "unknown_satisfying_variant",
             seed=42,
@@ -32,24 +35,13 @@ def test_satisfying_variants_exported_and_rejects_unknown(tmp_path: Path) -> Non
         )
 
 
-@pytest.mark.parametrize(
-    ("variant", "renderer_attr"),
-    [
-        ("galton_classic_pins", "render_galton_variant"),
-        ("galton_rotating_windmills", "render_galton_variant"),
-        ("marble_plinko_funnels", "render_marble_variant"),
-        ("marble_rotating_gears", "render_marble_variant"),
-        ("sand_hourglass_strata", "render_sand_variant"),
-        ("sand_twin_vortex_chambers", "render_sand_variant"),
-    ],
-)
+@pytest.mark.parametrize("variant", SATISFYING_VARIANTS)
 def test_render_satisfying_video_dispatches_and_runs_qa(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     variant: str,
-    renderer_attr: str,
 ) -> None:
-    """Each variant dispatches to its sim module and automatically runs physics QA."""
+    """Each variant dispatches via FormatRegistry and automatically runs physics QA."""
     import app.render.satisfying_engine as engine
 
     out_mp4 = tmp_path / f"{variant}.mp4"
@@ -76,7 +68,7 @@ def test_render_satisfying_video_dispatches_and_runs_qa(
     )
     recorded_calls: list[dict[str, object]] = []
 
-    def fake_renderer(
+    def fake_render(
         v: str,
         *,
         seed: int = 42,
@@ -88,7 +80,6 @@ def test_render_satisfying_video_dispatches_and_runs_qa(
     ) -> tuple[Path, PhysicsSimStats]:
         recorded_calls.append(
             {
-                "renderer": renderer_attr,
                 "variant": v,
                 "seed": seed,
                 "out_path": out_path,
@@ -99,6 +90,10 @@ def test_render_satisfying_video_dispatches_and_runs_qa(
             }
         )
         return out_path, dummy_stats
+
+    def fake_get_format(name: str) -> SimpleNamespace:
+        assert name == variant
+        return SimpleNamespace(name=name, render=fake_render)
 
     def fake_qa(
         video_path: Path,
@@ -114,7 +109,7 @@ def test_render_satisfying_video_dispatches_and_runs_qa(
         assert expected_fps == 30
         return dummy_report
 
-    monkeypatch.setattr(engine, renderer_attr, fake_renderer)
+    monkeypatch.setattr(engine, "get_format", fake_get_format)
     monkeypatch.setattr(engine, "run_physics_qa", fake_qa)
 
     video_path, stats, report = render_satisfying_video(
