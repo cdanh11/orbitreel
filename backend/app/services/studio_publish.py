@@ -171,6 +171,13 @@ def _assert_project_publishable(
                 "Quyết định human_approved không khớp content_sha256 của output hiện tại"
             )
 
+    proj_lang = (getattr(project, "language", None) or "").strip().lower()
+    brief = getattr(project, "brief_json", None) or {}
+    if proj_lang.startswith("ja") and "ja_reviewed" in brief and not bool(brief.get("ja_reviewed")):
+        raise FallbackContentPublishError(
+            "Nội dung tiếng Nhật cần ja_reviewed=true (đã kiểm tiếng Nhật) trước khi xuất bản"
+        )
+
 
 def verify_output_file_sha256(output: Output) -> str:
     """Compute SHA-256 from real file on disk; fail-closed if missing or mismatched."""
@@ -363,6 +370,21 @@ def publish_project_output_idempotent(
 
     session.commit()
     session.refresh(rec)
+
+    if rec.status in ("scheduled", "published") and not dry_run:
+        from app.services.research_brain import record_creative_fingerprint
+
+        record_creative_fingerprint(
+            session,
+            channel_id=channel.id,
+            project_id=project.id,
+            output_id=output.id,
+            title=title,
+            pillar=getattr(project, "pillar", "general") or "general",
+            seed=getattr(output, "seed", None),
+            content_sha256=resolved_sha256,
+        )
+
     return rec
 
 

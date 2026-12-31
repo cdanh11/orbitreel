@@ -415,6 +415,7 @@ def render_hoare_deep_dive_short(
     *,
     seed: int = 20261231,
     n_elements: int = 16,
+    voice_enabled: bool = True,
 ) -> dict[str, Any]:
     """Render a full 60fps Code+Trace+BigO Hoare QuickSort Deep-Dive Short."""
     out_file = Path(output_path)
@@ -442,8 +443,12 @@ def render_hoare_deep_dive_short(
         voice_mp3 = tmp / "voice.mp3"
         silent_mp4 = tmp / "video_only.mp4"
 
-        word_timings = asyncio.run(_synth_voice_with_timings_async(narration, voice_mp3))
-        voice_dur = _probe_duration_s(ffmpeg_bin, voice_mp3)
+        if voice_enabled:
+            word_timings = asyncio.run(_synth_voice_with_timings_async(narration, voice_mp3))
+            voice_dur = _probe_duration_s(ffmpeg_bin, voice_mp3)
+        else:
+            word_timings = []
+            voice_dur = 0.0
         total_duration_s = max(voice_dur + 1.0, 24.0)
         total_frames = int(math.ceil(total_duration_s * FPS))
         chunks = _build_word_boundary_captions(narration, word_timings, voice_dur)
@@ -493,30 +498,56 @@ def render_hoare_deep_dive_short(
         if proc.wait() != 0:
             raise RuntimeError(f"ffmpeg failed: {stderr_bytes.decode(errors='ignore')}")
 
-        mix_cmd = [
-            ffmpeg_bin,
-            "-y",
-            "-i",
-            str(silent_mp4),
-            "-i",
-            str(voice_mp3),
-            "-filter_complex",
-            "[1:a]apad,loudnorm=I=-14:TP=-1.5:LRA=11[aout]",
-            "-map",
-            "0:v:0",
-            "-map",
-            "[aout]",
-            "-c:v",
-            "copy",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "192k",
-            "-movflags",
-            "+faststart",
-            "-shortest",
-            str(out_file),
-        ]
+        if voice_enabled:
+            mix_cmd = [
+                ffmpeg_bin,
+                "-y",
+                "-i",
+                str(silent_mp4),
+                "-i",
+                str(voice_mp3),
+                "-filter_complex",
+                "[1:a]apad,loudnorm=I=-14:TP=-1.5:LRA=11[aout]",
+                "-map",
+                "0:v:0",
+                "-map",
+                "[aout]",
+                "-c:v",
+                "copy",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                "-movflags",
+                "+faststart",
+                "-shortest",
+                str(out_file),
+            ]
+        else:
+            mix_cmd = [
+                ffmpeg_bin,
+                "-y",
+                "-i",
+                str(silent_mp4),
+                "-f",
+                "lavfi",
+                "-i",
+                "anullsrc=r=44100:cl=stereo",
+                "-map",
+                "0:v:0",
+                "-map",
+                "1:a:0",
+                "-c:v",
+                "copy",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "128k",
+                "-movflags",
+                "+faststart",
+                "-shortest",
+                str(out_file),
+            ]
         subprocess.run(mix_cmd, capture_output=True, text=True, check=True)
 
     sha256 = hashlib.sha256(out_file.read_bytes()).hexdigest()

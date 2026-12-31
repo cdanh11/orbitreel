@@ -422,3 +422,25 @@ def synthesize_verified_voiceover(
                 tmp_mp3.unlink()
             except OSError:
                 pass
+
+
+def synthesize_experiment_voice(
+    text: str,
+    output_dir: Path,
+    *,
+    language: str = "en",
+    voice_override: str | None = None,
+    rate: str = "+0%",
+) -> VerifiedVoiceResult:
+    """Single verified TTS entrypoint (event-loop safe + loudness gated)."""
+    out_dir = Path(output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    return synthesize_verified_voiceover(
+        text=text,
+        out_wav=out_dir / "voice.wav",
+        out_json=out_dir / "voice.json",
+        out_srt=out_dir / "voice.srt",
+        language=language,
+        voice_override=voice_override,
+        rate=rate,
+    )

@@ -872,6 +872,10 @@ def approve_project(
     project.status = ProjectStatus.APPROVED.value
     project.error = None
     session.commit()
+
+    from app.services.experiment_worker import advance_approved_experiment_job
+
+    advance_approved_experiment_job(session, project.id)
     session.refresh(project)
     return _to_project_out(project, session)
 

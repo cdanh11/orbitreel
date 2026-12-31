@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
+import unicodedata
 from difflib import SequenceMatcher
 from typing import Any
 
@@ -483,9 +485,53 @@ _STRUCTURAL_DNA_RULES: tuple[tuple[tuple[str, ...], dict[str, Any]], ...] = (
 
 
 def _slugify_concept(text: str) -> str:
-    tokens = re.findall(r"[a-z0-9]+", (text or "").lower())
-    filtered = [t for t in tokens if len(t) >= 2][:4]
-    return ("story_" + "_".join(filtered)) if filtered else "story_short_clip"
+    normalized = unicodedata.normalize("NFKC", text or "").strip().lower()
+    tokens = re.findall(r"[^\W_]+", normalized, flags=re.UNICODE)
+    filtered = [t for t in tokens if any(ord(ch) > 127 for ch in t) or len(t) >= 2][:6]
+    if filtered:
+        return ("story_" + "_".join(filtered))[:72]
+    if normalized:
+        digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:10]
+        return f"story_{digest}"
+    return "story_short_clip"
+
+
+class DuplicateConceptError(ValueError):
+    """Raised when a concept_key or title duplicates recent channel Video DNA."""
+
+
+def check_creative_duplicate(
+    session: Session,
+    channel_id: int,
+    *,
+    title: str = "",
+    concept_key: str = "",
+    mode: str = "",
+    lookback: int = 30,
+    raise_on_duplicate: bool = False,
+) -> CreativeFingerprint | None:
+    """Check recent CreativeFingerprint memory for a channel before rendering."""
+    inferred = infer_structural_dna_from_title(title, mode=mode)
+    target_key = (concept_key or inferred["concept_key"]).strip()
+    norm_title = unicodedata.normalize("NFKC", title or "").strip().lower()
+
+    recent = session.scalars(
+        select(CreativeFingerprint)
+        .where(CreativeFingerprint.channel_id == channel_id)
+        .order_by(CreativeFingerprint.id.desc())
+        .limit(max(1, int(lookback)))
+    ).all()
+    for fp in recent:
+        fp_key = (fp.concept_key or "").strip()
+        fp_title = unicodedata.normalize("NFKC", fp.title or "").strip().lower()
+        if (target_key and fp_key == target_key) or (norm_title and fp_title == norm_title):
+            if raise_on_duplicate:
+                raise DuplicateConceptError(
+                    f"Trùng Video DNA gần đây trên kênh {channel_id}: "
+                    f"concept_key={target_key!r}, title={title!r}"
+                )
+            return fp
+    return None
 
 
 def infer_structural_dna_from_title(

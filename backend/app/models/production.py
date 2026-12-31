@@ -11,6 +11,7 @@ class JobMode(StrEnum):
     AUTO = "auto"
     MANUAL = "manual"
     OWN_VIDEO = "own_video"
+    EXPERIMENT_PIPELINE = "experiment_pipeline"
 
 
 class JobStatus(StrEnum):

@@ -168,14 +168,18 @@ def claim_next_job(
     lease_seconds: int = 300,
     now: datetime | None = None,
     allowed_states: set[str] | None = None,
+    allowed_modes: set[str] | None = None,
 ) -> Job | None:
     """Atomically claim the next eligible job using SQLite UPDATE ... RETURNING id."""
     if allowed_states is not None and not allowed_states:
+        return None
+    if allowed_modes is not None and not allowed_modes:
         return None
     now = now or datetime.utcnow()
     lease_until = now + timedelta(seconds=lease_seconds)
 
     state_filter = ""
+    mode_filter = ""
     params: dict[str, object] = {
         "worker_id": worker_id,
         "lease_until": lease_until,
@@ -184,6 +188,12 @@ def claim_next_job(
         "retry_state": ProductionState.FAILED_RETRYABLE.value,
         "now": now,
     }
+    if allowed_modes is not None:
+        valid_modes = sorted(str(m) for m in allowed_modes)
+        m_placeholders = ", ".join(f":md_{idx}" for idx in range(len(valid_modes)))
+        mode_filter = f" AND mode IN ({m_placeholders})"
+        for idx, md_val in enumerate(valid_modes):
+            params[f"md_{idx}"] = md_val
     if allowed_states is not None:
         valid_states = sorted(
             ProductionState(s).value for s in allowed_states
@@ -214,7 +224,7 @@ def claim_next_job(
                 (status = :queued_status AND (next_run_at IS NULL OR next_run_at <= :now))
                 OR (step_state = :retry_state AND (next_run_at IS NULL OR next_run_at <= :now))
             )
-            AND (lease_owner IS NULL OR lease_until < :now){state_filter}
+            AND (lease_owner IS NULL OR lease_until < :now){state_filter}{mode_filter}
             ORDER BY id ASC
             LIMIT 1
         )
@@ -463,11 +473,14 @@ class ProductionEngine:
         worker_id: str | None = None,
         lock_path: Path | str | None = None,
         lease_seconds: int = 300,
+        *,
+        allowed_modes: set[str] | None = None,
     ) -> None:
         self.session_factory = session_factory
         self.worker_id = worker_id or default_worker_id()
         self.lock_path = Path(lock_path) if lock_path else None
         self.lease_seconds = lease_seconds
+        self.allowed_modes = set(allowed_modes) if allowed_modes is not None else None
         self._handlers: dict[ProductionState, StepHandler] = {}
 
     def register_handler(self, state: ProductionState, handler: StepHandler) -> None:
@@ -494,6 +507,7 @@ class ProductionEngine:
                 self.worker_id,
                 lease_seconds=self.lease_seconds,
                 allowed_states=allowed,
+                allowed_modes=self.allowed_modes,
             )
             if job is None:
                 return None
