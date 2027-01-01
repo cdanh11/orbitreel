@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { IconInbox, IconRefresh, IconSparkles } from '../components/Icons'
+import { IconInbox, IconRadar, IconRefresh, IconSparkles } from '../components/Icons'
 import { PageShell } from '../components/PageShell'
 import { SatisfyingReviewCard } from '../components/SatisfyingReviewCard'
 import { useToast } from '../components/ToastProvider'
@@ -14,13 +14,15 @@ import {
   type InspectorTab,
   type NotifyFn,
 } from '../components/studio/studioHelpers'
-import { Badge, Button } from '../components/ui'
+import { Badge, Button, Select, TextInput } from '../components/ui'
 import {
   approveProject,
   deleteProject,
   fetchWeeklyFormatReport,
   getFlowStatus,
   getProject,
+  ingestHunterSignal,
+  intakeHunterBrief,
   listChannels,
   listEditorialAudits,
   listProjects,
@@ -55,6 +57,10 @@ export function StudioPage() {
   const [producingSatisfying, setProducingSatisfying] = useState(false)
   const [loadingReport, setLoadingReport] = useState(false)
   const [weeklyReport, setWeeklyReport] = useState<WeeklyFormatReport | null>(null)
+  const [hunterPlatform, setHunterPlatform] = useState('facebook')
+  const [hunterUrl, setHunterUrl] = useState('')
+  const [hunterNotes, setHunterNotes] = useState('')
+  const [huntingAndProducing, setHuntingAndProducing] = useState(false)
   const [tab, setTab] = useState<InspectorTab>('preview')
 
   const notify: NotifyFn = useCallback(
@@ -253,6 +259,42 @@ export function StudioPage() {
     toast.success(`Đã chọn gói Title/Thumbnail #${optionIndex + 1} cho #${projectId}`)
   }
 
+  const handleHuntAndProduce = async () => {
+    if (!activeChannel) {
+      toast.error('Chưa có kênh nào được cấu hình.')
+      return
+    }
+    const cleanUrl = hunterUrl.trim()
+    if (!cleanUrl) {
+      toast.error('Vui lòng nhập URL tín hiệu.')
+      return
+    }
+    setHuntingAndProducing(true)
+    try {
+      const ingested = await ingestHunterSignal({
+        platform: hunterPlatform,
+        url: cleanUrl,
+        notes: hunterNotes.trim() || undefined,
+        market: activeChannel.market_region || 'US',
+      })
+      const intakeRes = await intakeHunterBrief({
+        channel_id: activeChannel.id,
+        brief: ingested.brief as unknown as Record<string, unknown>,
+        run_worker: true,
+      })
+      setHunterUrl('')
+      setHunterNotes('')
+      await loadData()
+      toast.success(
+        `Đã săn & dựng #${intakeRes.project_id} (${ingested.brief.target_engine} · ${intakeRes.project_status})`,
+      )
+    } catch (exc) {
+      toast.error(exc instanceof Error ? exc.message : String(exc))
+    } finally {
+      setHuntingAndProducing(false)
+    }
+  }
+
   return (
     <PageShell
       title="Xưởng sản xuất & Hàng chờ duyệt"
@@ -329,6 +371,64 @@ export function StudioPage() {
           )}
         </div>
       ) : null}
+
+      {/* Hunter Signal Drop (FB / IG / X / URL) */}
+      <div
+        className="mb-6 rounded-xl border border-edge bg-panel p-4"
+        data-testid="hunter-signal-drop-panel"
+      >
+        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs font-semibold text-ink">
+            <IconRadar size={14} className="text-accent" />
+            <span>Hunter Signal Drop (FB / IG / X / URL)</span>
+          </div>
+          <span className="text-[11px] text-ink-mute">
+            Ingest signal → 5-axis score → Auto-produce to Review Queue
+          </span>
+        </div>
+        <div className="grid gap-2 sm:grid-cols-12">
+          <div className="sm:col-span-2">
+            <Select
+              aria-label="Hunter platform"
+              value={hunterPlatform}
+              onChange={(e) => setHunterPlatform(e.target.value)}
+            >
+              <option value="facebook">Facebook</option>
+              <option value="instagram">Instagram</option>
+              <option value="x">X (Twitter)</option>
+              <option value="url">Direct URL</option>
+            </Select>
+          </div>
+          <div className="sm:col-span-4">
+            <TextInput
+              aria-label="Hunter URL"
+              placeholder="https://..."
+              value={hunterUrl}
+              onChange={(e) => setHunterUrl(e.target.value)}
+            />
+          </div>
+          <div className="sm:col-span-4">
+            <TextInput
+              aria-label="Hunter notes"
+              placeholder="Ghi chú hook / góc quay / ý tưởng..."
+              value={hunterNotes}
+              onChange={(e) => setHunterNotes(e.target.value)}
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <Button
+              variant="primary"
+              size="sm"
+              className="w-full"
+              disabled={huntingAndProducing || !activeChannel || !hunterUrl.trim()}
+              onClick={() => void handleHuntAndProduce()}
+            >
+              <IconRadar size={13} />
+              <span>{huntingAndProducing ? 'Đang tạo…' : 'Hunt & Produce'}</span>
+            </Button>
+          </div>
+        </div>
+      </div>
 
       {/* 10-Min Admin Review Cards for awaiting_review projects */}
       {awaitingReviewProjects.length > 0 ? (
