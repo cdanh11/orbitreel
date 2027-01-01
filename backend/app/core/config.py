@@ -105,6 +105,7 @@ class Settings(BaseSettings):
     explainer_chrome_path: str = ""
     explainer_max_repair_attempts: int = 3
     explainer_render_timeout_s: int = 420
+    enable_legacy_renderers: bool = False
 
     default_voice: str = Field(default="vi-VN-NamMinhNeural")
     tts_enabled: bool = True
