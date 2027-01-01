@@ -7,7 +7,7 @@ import shutil
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
@@ -234,6 +234,14 @@ class HunterIntakeBriefRequest(BaseModel):
     height: int = Field(default=1920, ge=120, le=3840)
     fps: int = Field(default=60, ge=10, le=120)
     duration_s: float = Field(default=20.0, ge=1.0, le=120.0)
+
+
+class HunterFeedbackRequest(BaseModel):
+    brief_id: str = Field(..., min_length=1)
+    decision: Literal["approved", "rejected"]
+    reason: str = ""
+    tags: list[str] = Field(default_factory=list)
+    db_path: str | None = None
 
 
 def _path_to_media_url(path_str: str | None) -> str | None:
@@ -795,6 +803,38 @@ def intake_hunter_brief_route(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.post("/hunter/feedback", dependencies=[Depends(require_api_key)])
+def submit_hunter_feedback(payload: HunterFeedbackRequest) -> dict[str, Any]:
+    import sys
+
+    from pydantic import ValidationError
+
+    repo_root = str(Path(__file__).resolve().parents[4])
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+
+    from hunter.schema import FeedbackRecord
+    from hunter.store import BriefStore
+
+    try:
+        record = FeedbackRecord(
+            brief_id=payload.brief_id,
+            decision=payload.decision,
+            reason=payload.reason,
+            tags=payload.tags,
+        )
+        store = BriefStore(db_path=payload.db_path) if payload.db_path else BriefStore()
+        store.record_feedback(record)
+    except (ValueError, ValidationError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    return {
+        "ok": True,
+        "brief_id": payload.brief_id,
+        "decision": payload.decision,
+    }
 
 
 @router.get("/satisfying/weekly-report", dependencies=[Depends(require_api_key)])
