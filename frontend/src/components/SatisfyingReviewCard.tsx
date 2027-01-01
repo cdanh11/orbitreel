@@ -1,7 +1,21 @@
 import { useEffect, useState } from 'react'
-import { IconCheck, IconFilm, IconShield, IconX } from './Icons'
+import { IconCheck, IconFilm, IconRadar, IconShield, IconX } from './Icons'
 import { Badge, Button, Card, TextInput } from './ui'
-import { selectProjectPackage, type ProductionProject } from '../lib/api'
+import {
+  selectProjectPackage,
+  type HunterContentBrief,
+  type HunterRawSignal,
+  type HunterScoreBreakdown,
+  type ProductionProject,
+} from '../lib/api'
+
+export const HUNTER_SCORE_AXES = [
+  { key: 'outlier_signal', label: 'Outlier' },
+  { key: 'visual_hook_2s', label: 'Hook 2s' },
+  { key: 'escalation_climax', label: 'Climax' },
+  { key: 'zero_cost_render_fit', label: 'Render Fit' },
+  { key: 'brand_safety', label: 'Brand Safety' },
+] as const
 
 export const PHYSICS_QA_GATES = [
   { key: 'ball_conservation', label: 'Ball Conservation' },
@@ -64,6 +78,40 @@ function extractPackageOptions(project: ProductionProject): PackageOption[] {
   }))
 }
 
+interface ExtractedHunterInfo {
+  score: HunterScoreBreakdown | null
+  sources: HunterRawSignal[]
+  targetEngine: string | null
+  templateId: string | null
+}
+
+function extractHunterInfo(project: ProductionProject): ExtractedHunterInfo {
+  const brief = (project.brief_json?.content_brief ?? null) as HunterContentBrief | null
+  const rawScore =
+    project.qa_report?.hunter_score ??
+    project.brief_json?.hunter_score ??
+    brief?.score ??
+    null
+  const score =
+    rawScore && typeof rawScore === 'object' && typeof rawScore.total === 'number'
+      ? rawScore
+      : null
+
+  const rawSources =
+    project.qa_report?.hunter_sources ??
+    project.brief_json?.hunter_sources ??
+    brief?.sources ??
+    []
+  const sources = Array.isArray(rawSources) ? rawSources : []
+
+  return {
+    score,
+    sources,
+    targetEngine: typeof brief?.target_engine === 'string' ? brief.target_engine : null,
+    templateId: typeof brief?.template_id === 'string' ? brief.template_id : null,
+  }
+}
+
 export function SatisfyingReviewCard({
   project,
   onApprove,
@@ -94,6 +142,11 @@ export function SatisfyingReviewCard({
 
   const mediaUrl = project.media_url ?? undefined
   const options = extractPackageOptions(project)
+  const hunterInfo = extractHunterInfo(project)
+  const hasHunterInfo =
+    hunterInfo.score !== null ||
+    hunterInfo.sources.length > 0 ||
+    hunterInfo.targetEngine !== null
   const canApprove = watchedToEnd && reason.trim().length > 0 && !busy
 
   const handleSelectOption = async (idx: number) => {
@@ -194,6 +247,77 @@ export function SatisfyingReviewCard({
               })}
             </div>
           </div>
+
+          {/* Trend Source & 5-Axis Hunter Score */}
+          {hasHunterInfo ? (
+            <div
+              className="rounded-lg border border-edge/70 bg-panel/60 p-2.5"
+              data-testid="hunter-score-panel"
+            >
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-medium text-ink-dim">
+                  <IconRadar size={13} className="text-accent" />
+                  <span>Trend Source &amp; 5-Axis Hunter Score</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {hunterInfo.targetEngine ? (
+                    <Badge tone="neutral">
+                      <span className="font-mono">
+                        {hunterInfo.targetEngine}
+                        {hunterInfo.templateId ? ` · ${hunterInfo.templateId}` : ''}
+                      </span>
+                    </Badge>
+                  ) : null}
+                  {hunterInfo.score ? (
+                    <Badge
+                      tone={
+                        hunterInfo.score.total >= 75
+                          ? 'emerald'
+                          : hunterInfo.score.total >= 50
+                            ? 'amber'
+                            : 'red'
+                      }
+                    >
+                      <span className="font-mono">
+                        Total {hunterInfo.score.total.toFixed(1)}/100
+                      </span>
+                    </Badge>
+                  ) : null}
+                </div>
+              </div>
+
+              {hunterInfo.sources.length > 0 ? (
+                <div className="mb-1.5 flex flex-wrap gap-1.5">
+                  {hunterInfo.sources.slice(0, 3).map((src, idx) => (
+                    <span key={`${src.source}-${idx}`} data-testid="hunter-source-badge">
+                      <Badge tone="violet">
+                        <span className="font-mono">{src.source}</span>
+                        {src.title ? <span>· {src.title}</span> : null}
+                      </Badge>
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+
+              {hunterInfo.score ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {HUNTER_SCORE_AXES.map((axis) => {
+                    const val = hunterInfo.score?.[axis.key] ?? 0
+                    const tone = val >= 75 ? 'emerald' : val >= 50 ? 'amber' : 'red'
+                    return (
+                      <span key={axis.key} data-testid={`hunter-axis-${axis.key}`}>
+                        <Badge tone={tone}>
+                          <span>{axis.label}</span>
+                          <span>·</span>
+                          <span className="font-mono">{Math.round(val)}</span>
+                        </Badge>
+                      </span>
+                    )
+                  })}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
 
           {/* 3 Title & Thumbnail Options */}
           {options.length > 0 ? (
