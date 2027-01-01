@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PHYSICS_QA_GATES, SatisfyingReviewCard } from '../SatisfyingReviewCard'
+import * as api from '../../lib/api'
 import type { ProductionProject } from '../../lib/api'
 
 afterEach(() => {
@@ -219,5 +220,75 @@ describe('SatisfyingReviewCard', () => {
     expect(screen.getByTestId('hunter-axis-escalation_climax').textContent).toContain('85')
     expect(screen.getByTestId('hunter-axis-zero_cost_render_fit').textContent).toContain('95')
     expect(screen.getByTestId('hunter-axis-brand_safety').textContent).toContain('100')
+  })
+
+  it('renders curiosity_question and cliche_penalty badges and submits hunter feedback via quick chips', async () => {
+    const feedbackSpy = vi.spyOn(api, 'submitHunterFeedback').mockResolvedValue({
+      ok: true,
+      brief_id: 'brief_5w1h_001',
+      decision: 'rejected',
+    })
+    const onApprove = vi.fn()
+    const onReject = vi.fn()
+
+    const project = makeProject({
+      brief_json: {
+        content_brief: {
+          brief_id: 'brief_5w1h_001',
+          target_engine: 'explainer_3d',
+          template_id: 'kurzgesagt-cosmos',
+          market: 'US',
+          hook_concept: 'Why mantis shrimp punch boils water',
+          escalation_arc: 'Cavitation bubble collapse',
+          climax_payoff: '4000K plasma flash',
+          curiosity_question: 'Why does a mantis shrimp punch boil water?',
+          cliche_penalty: 12.5,
+          score: {
+            outlier_signal: 84,
+            visual_hook_2s: 90,
+            escalation_climax: 88,
+            zero_cost_render_fit: 92,
+            brand_safety: 100,
+            total: 78.5,
+          },
+        },
+      },
+    })
+
+    render(
+      <SatisfyingReviewCard
+        project={project}
+        onApprove={onApprove}
+        onReject={onReject}
+      />,
+    )
+
+    expect(screen.getByTestId('hunter-curiosity-question').textContent).toContain(
+      'Why does a mantis shrimp punch boil water?',
+    )
+    expect(screen.getByTestId('hunter-cliche-penalty').textContent).toContain('12.5')
+
+    const clicheChip = screen.getByRole('button', { name: 'Quá loãng / Cliché' })
+    const hookChip = screen.getByRole('button', { name: 'Hook yếu' })
+    expect(screen.getByRole('button', { name: 'Kịch tính tốt' })).toBeTruthy()
+
+    fireEvent.click(clicheChip)
+    fireEvent.click(hookChip)
+
+    const rejectBtn = screen.getByRole('button', { name: 'Reject' })
+    fireEvent.click(rejectBtn)
+
+    await waitFor(() => {
+      expect(onReject).toHaveBeenCalledWith(101, 'Quá loãng / Cliché; Hook yếu')
+      expect(feedbackSpy).toHaveBeenCalledTimes(1)
+      expect(feedbackSpy).toHaveBeenCalledWith({
+        brief_id: 'brief_5w1h_001',
+        decision: 'rejected',
+        reason: 'Quá loãng / Cliché; Hook yếu',
+        tags: ['Quá loãng / Cliché', 'Hook yếu'],
+      })
+    })
+
+    feedbackSpy.mockRestore()
   })
 })
