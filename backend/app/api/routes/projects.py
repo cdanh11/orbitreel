@@ -218,6 +218,24 @@ class SelectPackageRequest(BaseModel):
     option_index: int = Field(..., ge=0)
 
 
+class HunterIngestRequest(BaseModel):
+    platform: str = "web"
+    url: str
+    notes: str = ""
+    title: str | None = None
+    market: str = "US"
+
+
+class HunterIntakeBriefRequest(BaseModel):
+    channel_id: int
+    brief: dict[str, Any]
+    run_worker: bool = True
+    width: int = Field(default=1080, ge=120, le=3840)
+    height: int = Field(default=1920, ge=120, le=3840)
+    fps: int = Field(default=60, ge=10, le=120)
+    duration_s: float = Field(default=20.0, ge=1.0, le=120.0)
+
+
 def _path_to_media_url(path_str: str | None) -> str | None:
     if not path_str:
         return None
@@ -715,6 +733,68 @@ def produce_satisfying(
         "job_id": job.id,
         "step_state": job.step_state,
     }
+
+
+@router.post("/hunter/ingest", dependencies=[Depends(require_api_key)])
+def ingest_hunter_signal(payload: HunterIngestRequest) -> dict[str, Any]:
+    import sys
+
+    from pydantic import ValidationError
+
+    repo_root = str(Path(__file__).resolve().parents[4])
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+
+    from hunter.scorer import build_brief
+    from hunter.sources import CuratedSocialDropAdapter
+
+    adapter = CuratedSocialDropAdapter()
+    market: str = "JP" if payload.market.strip().upper() == "JP" else "US"
+    tags = [payload.platform.strip().lower()] if payload.platform.strip() else None
+    try:
+        signal = adapter.ingest_drop(
+            url=payload.url,
+            notes=payload.notes,
+            title=payload.title,
+            market=market,  # type: ignore[arg-type]
+            tags=tags,
+        )
+        brief = build_brief(signal, min_score=0.0)
+    except (ValueError, ValidationError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    if brief is None:
+        raise HTTPException(
+            status_code=422,
+            detail="Signal rejected by Content Hunter brand-safety gate",
+        )
+    return {"brief": brief.model_dump(mode="json")}
+
+
+@router.post("/hunter/intake-brief", dependencies=[Depends(require_api_key)])
+def intake_hunter_brief_route(
+    payload: HunterIntakeBriefRequest,
+    session: Session = Depends(get_session),
+) -> dict[str, Any]:
+    from pydantic import ValidationError
+
+    from app.services.brief_intake import intake_content_brief
+
+    try:
+        return intake_content_brief(
+            session,
+            payload.channel_id,
+            payload.brief,
+            run_worker=payload.run_worker,
+            width=payload.width,
+            height=payload.height,
+            fps=payload.fps,
+            duration_s=payload.duration_s,
+        )
+    except (ValueError, ValidationError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
 @router.get("/satisfying/weekly-report", dependencies=[Depends(require_api_key)])
