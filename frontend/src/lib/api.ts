@@ -569,7 +569,12 @@ export interface ProductionProject {
   aspect_ratio: string
   approval_mode: ApprovalMode | string
   voice_enabled: boolean | null
-  brief_json: Record<string, unknown>
+  brief_json: {
+    content_brief?: HunterContentBrief
+    hunter_score?: HunterScoreBreakdown
+    hunter_sources?: HunterRawSignal[]
+    [key: string]: unknown
+  }
   input_assets: string[]
   input_asset_urls: string[]
   audience_analysis: {
@@ -600,6 +605,9 @@ export interface ProductionProject {
   qa_report: {
     passed?: boolean
     score?: number
+    qa_type?: string
+    hunter_score?: HunterScoreBreakdown
+    hunter_sources?: HunterRawSignal[]
     checks?:
       | Record<string, boolean>
       | Array<{ name?: string; key?: string; passed?: boolean; status?: string; detail?: string }>
@@ -2345,5 +2353,88 @@ export const selectProjectPackage = (projectId: number, optionIndex: number) =>
 
 export const fetchWeeklyFormatReport = (channelId: number) =>
   api<WeeklyFormatReport>(`/projects/satisfying/weekly-report?channel_id=${encodeURIComponent(String(channelId))}`)
+
+// Content Hunter Brain (v3 Signal Drop & Brief Intake)
+export interface HunterScoreBreakdown {
+  outlier_signal: number
+  visual_hook_2s: number
+  escalation_climax: number
+  zero_cost_render_fit: number
+  brand_safety: number
+  total: number
+}
+
+export interface HunterRawSignal {
+  signal_id?: string
+  source: string
+  title: string
+  url?: string | null
+  summary?: string
+  author_or_channel?: string
+  market?: 'US' | 'JP' | string
+  outlier_ratio?: number | null
+  tags?: string[]
+}
+
+export interface HunterContentBrief {
+  version?: string
+  brief_id: string
+  target_engine: 'juicy_asmr' | 'explainer_3d' | string
+  template_id: string
+  market: 'US' | 'JP' | string
+  hook_concept: string
+  escalation_arc: string
+  climax_payoff: string
+  audio_spec?: Record<string, unknown>
+  render_params?: Record<string, unknown>
+  sources?: HunterRawSignal[]
+  score: HunterScoreBreakdown
+  fingerprint?: string
+  created_at?: string
+}
+
+export interface HunterIngestPayload {
+  platform: string
+  url: string
+  notes?: string
+  title?: string
+  market?: string
+}
+
+export interface HunterIngestResponse {
+  brief: HunterContentBrief
+}
+
+export interface HunterIntakeBriefPayload {
+  channel_id: number
+  brief: Record<string, unknown>
+  run_worker?: boolean
+  width?: number
+  height?: number
+  fps?: number
+  duration_s?: number
+}
+
+export interface HunterIntakeBriefResponse {
+  project_id: number
+  job_id: number
+  step_state: string
+  project_status: string
+  qa_report?: ProductionProject['qa_report']
+}
+
+export const ingestHunterSignal = (payload: HunterIngestPayload) =>
+  api<HunterIngestResponse>('/projects/hunter/ingest', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+
+export const intakeHunterBrief = (payload: HunterIntakeBriefPayload) =>
+  api<HunterIntakeBriefResponse>('/projects/hunter/intake-brief', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
 
 
