@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
-from hunter.schema import ContentBrief
+from hunter.schema import ContentBrief, FeedbackRecord
 
 
 class BriefStore:
@@ -48,6 +50,18 @@ class BriefStore:
                 """
                 CREATE INDEX IF NOT EXISTS idx_briefs_fp_created
                 ON briefs (fingerprint, created_at)
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS feedback (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    brief_id TEXT,
+                    decision TEXT,
+                    reason TEXT,
+                    tags_json TEXT,
+                    created_at TEXT
+                )
                 """
             )
 
@@ -118,3 +132,82 @@ class BriefStore:
         with self._connect() as conn:
             rows = conn.execute(query, params).fetchall()
         return [ContentBrief.model_validate_json(r[0]) for r in rows]
+
+    def record_feedback(self, record: FeedbackRecord) -> int:
+        """Persist a human approval/rejection feedback record."""
+        clean_tags = [t.strip().lower() for t in record.tags if t.strip()]
+        with self._connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO feedback (brief_id, decision, reason, tags_json, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    record.brief_id,
+                    record.decision,
+                    record.reason,
+                    json.dumps(clean_tags),
+                    record.created_at.isoformat(),
+                ),
+            )
+            return int(cur.lastrowid or 0)
+
+    def list_feedback(self, limit: int = 100) -> list[FeedbackRecord]:
+        """Return recent feedback records ordered newest first."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT brief_id, decision, reason, tags_json, created_at
+                FROM feedback
+                ORDER BY id DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        records: list[FeedbackRecord] = []
+        for brief_id, decision, reason, tags_json, created_at in rows:
+            tags = json.loads(tags_json) if tags_json else []
+            records.append(
+                FeedbackRecord(
+                    brief_id=brief_id,
+                    decision=decision,
+                    reason=reason or "",
+                    tags=tags,
+                    created_at=datetime.fromisoformat(created_at),
+                )
+            )
+        return records
+
+    def get_topic_adjustments(self) -> dict[str, Any]:
+        """Aggregate feedback into bounded topic_deltas [-25, +12] and extra_cliches."""
+        topic_deltas: dict[str, float] = {}
+        extra_cliches: list[str] = []
+        seen_cliches: set[str] = set()
+
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT decision, reason, tags_json FROM feedback ORDER BY id ASC"
+            ).fetchall()
+
+        for decision, reason, tags_json in rows:
+            tags: list[str] = json.loads(tags_json) if tags_json else []
+            delta = 6.0 if decision == "approved" else -10.0
+            for raw_tag in tags:
+                tag = str(raw_tag).strip().lower()
+                if not tag:
+                    continue
+                updated = topic_deltas.get(tag, 0.0) + delta
+                topic_deltas[tag] = round(max(-25.0, min(12.0, updated)), 2)
+
+            reason_lower = (reason or "").lower()
+            if "cliche" in reason_lower or "cliché" in reason_lower or "loãng" in reason_lower:
+                for raw_tag in tags:
+                    tag = str(raw_tag).strip().lower()
+                    if tag and tag not in seen_cliches:
+                        seen_cliches.add(tag)
+                        extra_cliches.append(tag)
+
+        return {
+            "topic_deltas": topic_deltas,
+            "extra_cliches": extra_cliches,
+        }
