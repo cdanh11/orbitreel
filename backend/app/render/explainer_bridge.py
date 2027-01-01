@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -86,12 +87,38 @@ def build_render_command(
     ]
 
 
+def _resolve_chrome_path() -> str | None:
+    """Locate local Chrome/Chromium executable for explainer-video Playwright."""
+    existing = os.environ.get("CHROME_PATH")
+    if existing and Path(existing).is_file():
+        return existing
+    for base_env in (os.environ.get("PLAYWRIGHT_BROWSERS_PATH"), r"D:\DevCache\ms-playwright"):
+        if not base_env:
+            continue
+        root = Path(base_env)
+        if not root.is_dir():
+            continue
+        for pat in (
+            "chromium_headless_shell-*/chrome-headless-shell-win64/chrome-headless-shell.exe",
+            "chromium-*/chrome-win64/chrome.exe",
+        ):
+            hits = sorted(root.glob(pat), reverse=True)
+            if hits:
+                return str(hits[0])
+    return None
+
+
 def _run_checked(cmd: list[str], *, label: str, cwd: Path | None = None, timeout: int = 600) -> str:
     """Execute a subprocess and raise ExplainerRenderError on any non-zero exit."""
+    env = os.environ.copy()
+    chrome = _resolve_chrome_path()
+    if chrome and "CHROME_PATH" not in env:
+        env["CHROME_PATH"] = chrome
     try:
         proc = subprocess.run(
             cmd,
             cwd=str(cwd) if cwd is not None else None,
+            env=env,
             capture_output=True,
             text=True,
             encoding="utf-8",
