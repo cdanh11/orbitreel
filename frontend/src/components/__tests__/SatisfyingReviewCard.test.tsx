@@ -149,4 +149,75 @@ describe('SatisfyingReviewCard', () => {
     expect(screen.getByTestId('qa-gate-audio_lufs_and_peak').textContent).toContain('FAIL')
     expect(screen.getByTestId('qa-gate-native_resolution_fps').textContent).toContain('PASS')
   })
+
+  it('renders Trend Source & 5-axis Hunter Score badges when present', () => {
+    const project = makeProject({
+      brief_json: {
+        content_brief: {
+          brief_id: 'brief_abc123',
+          target_engine: 'juicy_asmr',
+          template_id: 'shrinking_ring_escape',
+          market: 'US',
+          hook_concept: 'Glowing sphere escapes shrinking ring',
+          escalation_arc: 'Faster bounces + rising melody',
+          climax_payoff: 'Glass shatter climax',
+          score: {
+            outlier_signal: 88,
+            visual_hook_2s: 92,
+            escalation_climax: 85,
+            zero_cost_render_fit: 95,
+            brand_safety: 100,
+            total: 91.0,
+          },
+          sources: [
+            {
+              source: 'curated_social_drop',
+              title: 'Viral Neon Ring Bounce',
+              url: 'https://www.instagram.com/reel/example',
+            },
+          ],
+        },
+      },
+      qa_report: {
+        passed: true,
+        qa_type: 'physics_qa',
+        hunter_score: {
+          outlier_signal: 88,
+          visual_hook_2s: 92,
+          escalation_climax: 85,
+          zero_cost_render_fit: 95,
+          brand_safety: 100,
+          total: 91.0,
+        },
+        hunter_sources: [
+          {
+            source: 'curated_social_drop',
+            title: 'Viral Neon Ring Bounce',
+            url: 'https://www.instagram.com/reel/example',
+          },
+        ],
+        checks: {
+          ball_conservation: true,
+          no_interpenetration: true,
+          no_stuck_bodies: true,
+          no_frozen_screen: true,
+          audio_lufs_and_peak: true,
+          native_resolution_fps: true,
+        },
+      },
+    })
+
+    render(<SatisfyingReviewCard project={project} onApprove={vi.fn()} />)
+
+    const panel = screen.getByTestId('hunter-score-panel')
+    expect(panel.textContent).toContain('Total 91.0/100')
+    expect(panel.textContent).toContain('juicy_asmr · shrinking_ring_escape')
+    expect(screen.getByTestId('hunter-source-badge').textContent).toContain('curated_social_drop')
+    expect(screen.getByTestId('hunter-source-badge').textContent).toContain('Viral Neon Ring Bounce')
+    expect(screen.getByTestId('hunter-axis-outlier_signal').textContent).toContain('88')
+    expect(screen.getByTestId('hunter-axis-visual_hook_2s').textContent).toContain('92')
+    expect(screen.getByTestId('hunter-axis-escalation_climax').textContent).toContain('85')
+    expect(screen.getByTestId('hunter-axis-zero_cost_render_fit').textContent).toContain('95')
+    expect(screen.getByTestId('hunter-axis-brand_safety').textContent).toContain('100')
+  })
 })
