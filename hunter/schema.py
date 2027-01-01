@@ -84,9 +84,23 @@ class ContentBrief(BaseModel):
     hook_concept: str
     escalation_arc: str
     climax_payoff: str
+    curiosity_question: str = ""
+    angle_type: str = ""  # why|where|how|what_if|weird_fact
+    script_beats: list[dict[str, Any]] = Field(default_factory=list)
+    cliche_penalty: float = 0.0
     audio_spec: dict[str, Any] = Field(default_factory=dict)
     render_params: dict[str, Any] = Field(default_factory=dict)
     sources: list[RawSignal] = Field(default_factory=list)
     score: ScoreBreakdown
     fingerprint: str
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+
+class FeedbackRecord(BaseModel):
+    """Human review decision for self-learning topic adjustments."""
+
+    brief_id: str
+    decision: Literal["approved", "rejected"]
+    reason: str = ""
+    tags: list[str] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
