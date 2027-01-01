@@ -15,11 +15,14 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 from hunter.cli import main as cli_main  # noqa: E402
-from hunter.schema import ContentBrief, RawSignal, compute_fingerprint  # noqa: E402
+from hunter.curiosity import generate_5w1h_angle  # noqa: E402
+from hunter.schema import ContentBrief, FeedbackRecord, RawSignal, compute_fingerprint  # noqa: E402
 from hunter.scorer import (  # noqa: E402
+    DEFAULT_CLICHE_TERMS,
     JUICY_ASMR_TEMPLATES,
     build_brief,
     check_brand_safety,
+    compute_cliche_penalty,
     list_available_explainer_styles,
     route_signal,
     score_signal,
@@ -333,3 +336,169 @@ def test_cli_ingest_and_propose(tmp_path: Path, capsys: pytest.CaptureFixture[st
     out3 = json.loads(capsys.readouterr().out)
     assert len(out3["briefs"]) == 1
     assert out3["briefs"][0]["brief_id"] == out1["brief"]["brief_id"]
+
+
+def test_cliche_penalty_demotes_black_hole_below_weird_5w1h_topic() -> None:
+    assert "black hole" in DEFAULT_CLICHE_TERMS
+    assert "nested_ring_multiply_escape" in JUICY_ASMR_TEMPLATES
+    assert "dueling_balls_overdrive" in JUICY_ASMR_TEMPLATES
+
+    cliche_sig = RawSignal(
+        signal_id="cliche-bh",
+        source="hacker_news",
+        title="Inside a Black Hole Event Horizon",
+        summary="A black hole astrophysics overview",
+        upvotes=1200,
+    )
+    weird_sig = RawSignal(
+        signal_id="weird-1",
+        source="reddit:r/todayilearned",
+        title="Why do wombats poop cubes? The weird physics of their intestines",
+        summary="How elastic cartilage shapes cube-like geometry inside a living animal",
+        upvotes=1200,
+    )
+
+    penalty_bh, matched_bh = compute_cliche_penalty(cliche_sig)
+    assert penalty_bh > 0.0
+    assert "black hole" in matched_bh
+
+    penalty_weird, matched_weird = compute_cliche_penalty(weird_sig)
+    assert penalty_weird == 0.0
+    assert matched_weird == []
+
+    score_bh, _ = score_signal(cliche_sig)
+    score_weird, _ = score_signal(weird_sig)
+    assert score_weird.total > score_bh.total
+
+
+def test_generate_5w1h_angle_offline_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    sig = RawSignal(
+        signal_id="cur-1",
+        source="reddit:r/explainlikeimfive",
+        title="Why does glass shatter faster than sound travels?",
+        summary="Crack propagation speed in tempered glass exceeds acoustic waves in air",
+        tags=["physics", "curiosity"],
+    )
+    angle = generate_5w1h_angle(sig, use_llm=True)
+    assert angle["curiosity_question"].endswith("?")
+    assert angle["angle_type"] in {"why", "where", "how", "what_if", "weird_fact"}
+    assert angle["hook_concept"]
+    assert angle["escalation_arc"]
+    assert angle["climax_payoff"]
+
+    beats = angle["script_beats"]
+    assert len(beats) == 4
+    assert [b["id"] for b in beats] == ["hook", "mystery", "twist", "payoff"]
+    for beat in beats:
+        assert beat["title"]
+        assert beat["narration"]
+        assert beat["visual"]
+        assert beat["duration_s"] > 0
+
+    brief = build_brief(sig, min_score=30.0, styles_dir=STYLES_DIR, use_llm=False)
+    assert brief is not None
+    assert brief.curiosity_question == angle["curiosity_question"]
+    assert brief.angle_type == angle["angle_type"]
+    assert len(brief.script_beats) == 4
+    assert brief.cliche_penalty == 0.0
+
+
+def test_feedback_store_and_self_learning_adjustments(tmp_path: Path) -> None:
+    db_path = tmp_path / "feedback.db"
+    store = BriefStore(db_path=db_path)
+
+    store.record_feedback(
+        FeedbackRecord(
+            brief_id="brief_1",
+            decision="approved",
+            reason="Great weird biology hook",
+            tags=["biology", "deepsea"],
+        )
+    )
+    store.record_feedback(
+        FeedbackRecord(
+            brief_id="brief_2",
+            decision="rejected",
+            reason="Too cliche and overdone topic",
+            tags=["quantum_hype"],
+        )
+    )
+    store.record_feedback(
+        FeedbackRecord(
+            brief_id="brief_3",
+            decision="rejected",
+            reason="Chủ đề quá loãng",
+            tags=["crypto_bro"],
+        )
+    )
+
+    history = store.list_feedback(limit=10)
+    assert len(history) == 3
+
+    adjustments = store.get_topic_adjustments()
+    deltas = adjustments["topic_deltas"]
+    extra_cliches = adjustments["extra_cliches"]
+
+    assert deltas["biology"] > 0.0
+    assert deltas["biology"] <= 12.0
+    assert deltas["quantum_hype"] < 0.0
+    assert deltas["quantum_hype"] >= -25.0
+    assert "quantum_hype" in extra_cliches
+    assert "crypto_bro" in extra_cliches
+
+    boosted_sig = RawSignal(
+        signal_id="fb-sig-1",
+        source="reddit:r/askscience",
+        title="How deepsea biology survives crushing pressure",
+        tags=["biology", "deepsea"],
+        upvotes=1000,
+    )
+    base_score, _ = score_signal(boosted_sig)
+    adjusted_score, _ = score_signal(
+        boosted_sig,
+        topic_deltas=deltas,
+        extra_cliches=extra_cliches,
+    )
+    assert adjusted_score.total > base_score.total
+
+    penalized_sig = RawSignal(
+        signal_id="fb-sig-2",
+        source="hacker_news",
+        title="Why quantum_hype is everywhere",
+        tags=["quantum_hype"],
+        upvotes=1000,
+    )
+    penalized_base, _ = score_signal(penalized_sig)
+    penalized_adj, _ = score_signal(
+        penalized_sig,
+        topic_deltas=deltas,
+        extra_cliches=extra_cliches,
+    )
+    assert penalized_adj.total < penalized_base.total
+
+
+def test_cli_feedback_roundtrip(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    db_path = tmp_path / "cli_feedback.db"
+    rc = cli_main(
+        [
+            "feedback",
+            "--brief-id",
+            "brief_abc123",
+            "--decision",
+            "rejected",
+            "--reason",
+            "Too cliche",
+            "--tags",
+            "mars,colonization",
+            "--db",
+            str(db_path),
+        ]
+    )
+    assert rc == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "recorded"
+    assert out["feedback"]["brief_id"] == "brief_abc123"
+    assert out["feedback"]["decision"] == "rejected"
+    assert out["feedback"]["tags"] == ["mars", "colonization"]
+    assert "mars" in out["adjustments"]["extra_cliches"]
