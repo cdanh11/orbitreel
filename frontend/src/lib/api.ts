@@ -2385,6 +2385,9 @@ export interface HunterContentBrief {
   hook_concept: string
   escalation_arc: string
   climax_payoff: string
+  curiosity_question?: string
+  angle_type?: string
+  cliche_penalty?: number
   audio_spec?: Record<string, unknown>
   render_params?: Record<string, unknown>
   sources?: HunterRawSignal[]
@@ -2423,6 +2426,19 @@ export interface HunterIntakeBriefResponse {
   qa_report?: ProductionProject['qa_report']
 }
 
+export interface HunterFeedbackPayload {
+  brief_id: string
+  decision: 'approved' | 'rejected'
+  reason?: string
+  tags?: string[]
+}
+
+export interface HunterFeedbackResponse {
+  ok: boolean
+  brief_id: string
+  decision: 'approved' | 'rejected' | string
+}
+
 export const ingestHunterSignal = (payload: HunterIngestPayload) =>
   api<HunterIngestResponse>('/projects/hunter/ingest', {
     method: 'POST',
@@ -2432,6 +2448,13 @@ export const ingestHunterSignal = (payload: HunterIngestPayload) =>
 
 export const intakeHunterBrief = (payload: HunterIntakeBriefPayload) =>
   api<HunterIntakeBriefResponse>('/projects/hunter/intake-brief', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+
+export const submitHunterFeedback = (payload: HunterFeedbackPayload) =>
+  api<HunterFeedbackResponse>('/projects/hunter/feedback', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
