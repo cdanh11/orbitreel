@@ -116,7 +116,7 @@ def test_worker_satisfying_pipeline_e2e_and_fail_closed_qa(
     proj.qa_report = {**qa, "passed": False, "failures": ["forced_failure"]}
     refreshed_job.step_state = ProductionState.RENDERED.value
     session.commit()
-    with pytest.raises(RuntimeError, match="QA"):
+    with pytest.raises(RuntimeError, match=r"(?i)qa"):
         worker._handlers[ProductionState.RENDERED](session, refreshed_job)
 
 
