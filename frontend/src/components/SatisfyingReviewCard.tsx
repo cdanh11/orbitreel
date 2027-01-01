@@ -3,11 +3,18 @@ import { IconCheck, IconFilm, IconRadar, IconShield, IconX } from './Icons'
 import { Badge, Button, Card, TextInput } from './ui'
 import {
   selectProjectPackage,
+  submitHunterFeedback,
   type HunterContentBrief,
   type HunterRawSignal,
   type HunterScoreBreakdown,
   type ProductionProject,
 } from '../lib/api'
+
+export const HUNTER_FEEDBACK_CHIPS = [
+  'Quá loãng / Cliché',
+  'Kịch tính tốt',
+  'Hook yếu',
+] as const
 
 export const HUNTER_SCORE_AXES = [
   { key: 'outlier_signal', label: 'Outlier' },
@@ -79,10 +86,13 @@ function extractPackageOptions(project: ProductionProject): PackageOption[] {
 }
 
 interface ExtractedHunterInfo {
+  briefId: string | null
   score: HunterScoreBreakdown | null
   sources: HunterRawSignal[]
   targetEngine: string | null
   templateId: string | null
+  curiosityQuestion: string | null
+  clichePenalty: number | null
 }
 
 function extractHunterInfo(project: ProductionProject): ExtractedHunterInfo {
@@ -104,11 +114,36 @@ function extractHunterInfo(project: ProductionProject): ExtractedHunterInfo {
     []
   const sources = Array.isArray(rawSources) ? rawSources : []
 
+  const rawBriefId = brief?.brief_id ?? project.brief_json?.brief_id
+  const briefId =
+    typeof rawBriefId === 'string' && rawBriefId.trim().length > 0 ? rawBriefId.trim() : null
+
+  const rawCuriosity =
+    brief?.curiosity_question ??
+    (project.brief_json?.curiosity_question as unknown) ??
+    (project.qa_report as Record<string, unknown> | undefined)?.curiosity_question
+  const curiosityQuestion =
+    typeof rawCuriosity === 'string' && rawCuriosity.trim().length > 0
+      ? rawCuriosity.trim()
+      : null
+
+  const rawPenalty =
+    brief?.cliche_penalty ??
+    (project.brief_json?.cliche_penalty as unknown) ??
+    (project.qa_report as Record<string, unknown> | undefined)?.cliche_penalty
+  const clichePenalty =
+    typeof rawPenalty === 'number' && Number.isFinite(rawPenalty) && rawPenalty > 0
+      ? rawPenalty
+      : null
+
   return {
+    briefId,
     score,
     sources,
     targetEngine: typeof brief?.target_engine === 'string' ? brief.target_engine : null,
     templateId: typeof brief?.template_id === 'string' ? brief.template_id : null,
+    curiosityQuestion,
+    clichePenalty,
   }
 }
 
@@ -121,6 +156,7 @@ export function SatisfyingReviewCard({
 }: SatisfyingReviewCardProps) {
   const [watchedToEnd, setWatchedToEnd] = useState(false)
   const [reason, setReason] = useState('')
+  const [selectedTags, setSelectedTags] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const [packageBusyIdx, setPackageBusyIdx] = useState<number | null>(null)
   const [localSelectedIdx, setLocalSelectedIdx] = useState<number>(
@@ -132,6 +168,7 @@ export function SatisfyingReviewCard({
   useEffect(() => {
     setWatchedToEnd(false)
     setReason('')
+    setSelectedTags([])
   }, [project.id])
 
   useEffect(() => {
@@ -146,8 +183,38 @@ export function SatisfyingReviewCard({
   const hasHunterInfo =
     hunterInfo.score !== null ||
     hunterInfo.sources.length > 0 ||
-    hunterInfo.targetEngine !== null
+    hunterInfo.targetEngine !== null ||
+    hunterInfo.curiosityQuestion !== null ||
+    hunterInfo.clichePenalty !== null ||
+    hunterInfo.briefId !== null
   const canApprove = watchedToEnd && reason.trim().length > 0 && !busy
+
+  const toggleFeedbackChip = (chip: string) => {
+    setSelectedTags((prev) => {
+      const exists = prev.includes(chip)
+      if (!exists) {
+        setReason((r) => {
+          if (r.includes(chip)) return r
+          return r.trim() ? `${r.trim()}; ${chip}` : chip
+        })
+      }
+      return exists ? prev.filter((t) => t !== chip) : [...prev, chip]
+    })
+  }
+
+  const sendHunterFeedback = async (decision: 'approved' | 'rejected', finalReason: string) => {
+    if (!hunterInfo.briefId) return
+    try {
+      await submitHunterFeedback({
+        brief_id: hunterInfo.briefId,
+        decision,
+        reason: finalReason,
+        tags: selectedTags,
+      })
+    } catch {
+      // Best-effort feedback; do not block primary review decision
+    }
+  }
 
   const handleSelectOption = async (idx: number) => {
     setPackageBusyIdx(idx)
@@ -166,9 +233,11 @@ export function SatisfyingReviewCard({
 
   const handleApproveClick = async () => {
     if (!canApprove) return
+    const trimmed = reason.trim()
     setBusy(true)
     try {
-      await onApprove(project.id, reason.trim())
+      await onApprove(project.id, trimmed)
+      await sendHunterFeedback('approved', trimmed)
     } finally {
       setBusy(false)
     }
@@ -176,9 +245,11 @@ export function SatisfyingReviewCard({
 
   const handleRejectClick = async () => {
     if (!onReject || busy) return
+    const trimmed = reason.trim()
     setBusy(true)
     try {
-      await onReject(project.id, reason.trim())
+      await onReject(project.id, trimmed)
+      await sendHunterFeedback('rejected', trimmed)
     } finally {
       setBusy(false)
     }
@@ -299,6 +370,27 @@ export function SatisfyingReviewCard({
                 </div>
               ) : null}
 
+              {hunterInfo.curiosityQuestion || hunterInfo.clichePenalty !== null ? (
+                <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+                  {hunterInfo.curiosityQuestion ? (
+                    <span data-testid="hunter-curiosity-question">
+                      <Badge tone="violet">
+                        <span>5W1H: {hunterInfo.curiosityQuestion}</span>
+                      </Badge>
+                    </span>
+                  ) : null}
+                  {hunterInfo.clichePenalty !== null ? (
+                    <span data-testid="hunter-cliche-penalty">
+                      <Badge tone="amber">
+                        <span className="font-mono">
+                          Cliché -{hunterInfo.clichePenalty.toFixed(1)}
+                        </span>
+                      </Badge>
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
+
               {hunterInfo.score ? (
                 <div className="flex flex-wrap gap-1.5">
                   {HUNTER_SCORE_AXES.map((axis) => {
@@ -356,6 +448,30 @@ export function SatisfyingReviewCard({
                   )
                 })}
               </div>
+            </div>
+          ) : null}
+
+          {/* Quick Hunter Feedback Chips */}
+          {hasHunterInfo ? (
+            <div className="flex flex-wrap items-center gap-1.5" data-testid="hunter-feedback-chips">
+              <span className="text-[11px] text-ink-mute">Quick feedback:</span>
+              {HUNTER_FEEDBACK_CHIPS.map((chip) => {
+                const active = selectedTags.includes(chip)
+                return (
+                  <button
+                    key={chip}
+                    type="button"
+                    onClick={() => toggleFeedbackChip(chip)}
+                    className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
+                      active
+                        ? 'border-accent bg-accent/15 text-accent'
+                        : 'border-edge bg-panel text-ink-dim hover:border-ink-mute hover:text-ink'
+                    }`}
+                  >
+                    {chip}
+                  </button>
+                )
+              })}
             </div>
           ) : null}
 
