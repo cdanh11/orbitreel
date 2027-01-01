@@ -28,7 +28,9 @@ from app.models import (
 )
 from app.publishers.youtube import _compute_file_sha256
 from app.render.experiment_engine import render_experiment_video
+from app.render.explainer_bridge import render_explainer_brief
 from app.render.formats import get_format
+from app.render.juicy_asmr import render_juicy_scenario
 from app.render.satisfying_engine import render_satisfying_video
 from app.render.voice_verified import _measure_mean_volume_db
 from app.services.mcn import compute_next_golden_slot
@@ -38,7 +40,13 @@ from app.services.production_engine import (
     transition_job_state,
 )
 from app.services.research_brain import check_creative_duplicate
-from app.services.satisfying_brain import generate_packaging_options
+from app.services.satisfying_brain import (
+    VARIANT_FAMILIES,
+    _build_packaging_candidates,
+    _extract_keyframes,
+    check_brand_safety,
+    generate_packaging_options,
+)
 from app.services.studio_publish import (
     publish_project_output_idempotent,
     verify_output_file_sha256,
@@ -54,6 +62,76 @@ def _is_satisfying_template(template: str | None) -> bool:
         return True
     except ValueError:
         return False
+
+
+def _package_rendered_video(
+    video_path: Path,
+    variant: str,
+    language: str,
+    sim_stats: Any,
+    out_dir: Path,
+    *,
+    family: str,
+) -> dict[str, Any]:
+    """Generate 3 thumbnails and 3 brand-safe title/description candidates."""
+    if variant in VARIANT_FAMILIES:
+        return generate_packaging_options(video_path, variant, language, sim_stats, out_dir)
+    lang = (language or "en").strip().lower()[:2]
+    if lang not in ("en", "ja"):
+        lang = "en"
+    thumbnails = _extract_keyframes(video_path, variant, out_dir / "thumbs")
+    candidates = _build_packaging_candidates(variant, lang, sim_stats, thumbnails)
+    for item in candidates:
+        check_brand_safety(item["title"], raise_on_fail=True)
+        check_brand_safety(item["description"], raise_on_fail=True)
+        for tag in item["hashtags"]:
+            check_brand_safety(tag, raise_on_fail=True)
+    return {
+        "variant": variant,
+        "family": family,
+        "language": lang,
+        "thumbnails": thumbnails,
+        "candidates": candidates,
+        "brand_safety_passed": True,
+    }
+
+
+def _apply_packaging_to_project(
+    proj: ProductionProject,
+    pkg: dict[str, Any],
+    *,
+    variant: str,
+    seed: int,
+    spec: dict[str, Any],
+) -> list[str]:
+    """Populate social_package candidates/options and return thumbnail_options."""
+    candidates = list(pkg.get("candidates") or [])
+    title_options = [str(c.get("title") or "") for c in candidates]
+    thumbnail_options = [str(c.get("thumbnail_path") or "") for c in candidates]
+
+    social_pkg = dict(proj.social_package or {})
+    social_pkg["variant"] = variant
+    social_pkg["family"] = pkg.get("family")
+    if spec.get("palette"):
+        social_pkg["palette"] = spec["palette"]
+    if spec.get("harmonic_scale"):
+        social_pkg["harmonic_scale"] = spec["harmonic_scale"]
+    social_pkg["seed"] = seed
+    social_pkg["candidates"] = candidates
+    social_pkg["title_options"] = title_options
+    social_pkg["thumbnail_options"] = thumbnail_options
+    social_pkg["selected_option_index"] = 0
+    if candidates:
+        first = candidates[0]
+        proj.title = str(first.get("title") or proj.title)[:200]
+        yt = dict(social_pkg.get("youtube") or {})
+        yt["title"] = str(first.get("title") or yt.get("title") or proj.title)[:100]
+        yt["caption"] = str(first.get("description") or yt.get("caption") or "")
+        yt["hashtags"] = list(first.get("hashtags") or yt.get("hashtags") or [])
+        yt["thumbnail_path"] = str(first.get("thumbnail_path") or "")
+        social_pkg["youtube"] = yt
+    proj.social_package = social_pkg
+    return thumbnail_options
 
 
 def _get_job_meta(session: Session, job_id: int) -> dict[str, Any]:
@@ -252,10 +330,139 @@ def build_experiment_worker(
         seed = int(brief.get("seed", meta.get("seed", 101)))
         spec = dict(brief.get("simulation_spec") or {})
         tpl = str(spec.get("template") or "").strip()
+        content_brief = brief.get("content_brief")
+        target_engine = (
+            str(content_brief.get("target_engine") or "").strip()
+            if isinstance(content_brief, dict)
+            else ""
+        )
         base_out = output_root or Path(get_settings().out_dir)
         render_dir = base_out / f"exp_job_{job.id}"
 
-        if _is_satisfying_template(tpl):
+        if target_engine == "juicy_asmr":
+            render_dir.mkdir(parents=True, exist_ok=True)
+            scenario = str(
+                content_brief.get("template_id") or tpl or "shrinking_ring_escape"
+            ).strip()
+            melody = str(
+                (content_brief.get("audio_spec") or {}).get("melody")
+                or spec.get("melody")
+                or "pentatonic_arpeggio"
+            )
+            palette = str(
+                (content_brief.get("render_params") or {}).get("palette")
+                or spec.get("palette")
+                or "obsidian_neon"
+            )
+            out_video_path = render_dir / f"{scenario}_seed_{seed}.mp4"
+            video_path, sim_stats, qa_report = render_juicy_scenario(
+                scenario,
+                seed=seed,
+                out_path=out_video_path,
+                width=int(spec.get("width", 1080)),
+                height=int(spec.get("height", 1920)),
+                fps=int(spec.get("fps", 60)),
+                duration_s=float(spec.get("duration_s", 20.0)),
+                melody=melody,
+                palette=palette,
+            )
+            pkg = _package_rendered_video(
+                video_path,
+                scenario,
+                proj.language,
+                sim_stats,
+                render_dir,
+                family="juicy_asmr",
+            )
+            thumbnail_options = _apply_packaging_to_project(
+                proj, pkg, variant=scenario, seed=seed, spec=spec
+            )
+            proj.qa_report = {
+                "qa_type": "physics_qa",
+                "variant": scenario,
+                "seed": seed,
+                "passed": bool(qa_report.passed),
+                "checks": dict(qa_report.checks),
+                "metrics": dict(qa_report.metrics),
+                "failures": list(qa_report.failures),
+                "sim_stats": asdict(sim_stats),
+                "hunter_score": brief.get("hunter_score"),
+                "hunter_sources": brief.get("hunter_sources"),
+            }
+            try:
+                duration_s = float(ff.probe(video_path).duration)
+            except Exception:
+                duration_s = float(spec.get("duration_s", 20.0))
+
+            out = Output(
+                job_id=job.id,
+                channel_id=job.channel_id,
+                path=str(video_path),
+                thumbnail_path=thumbnail_options[0] if thumbnail_options else None,
+                caption_text=proj.title,
+                hashtags=list(
+                    ((proj.social_package or {}).get("youtube") or {}).get("hashtags")
+                    or [proj.pillar, "shorts"]
+                ),
+                duration_s=duration_s,
+                seed=seed,
+                content_sha256=_compute_file_sha256(video_path),
+                status=OutputStatus.DRAFT.value,
+                social_package=proj.social_package or {},
+            )
+        elif target_engine == "explainer_3d":
+            render_dir.mkdir(parents=True, exist_ok=True)
+            style_id = str(
+                content_brief.get("template_id") or tpl or "kurzgesagt-cosmos"
+            ).strip()
+            w = int(spec.get("width", 1080))
+            h = int(spec.get("height", 1920))
+            aspect = "16:9" if w > h else "9:16"
+            res = render_explainer_brief(
+                content_brief,
+                out_dir=render_dir,
+                aspect=aspect,
+                run_readcheck=True,
+            )
+            pkg = _package_rendered_video(
+                res.video_path,
+                style_id,
+                proj.language,
+                None,
+                render_dir,
+                family="explainer_3d",
+            )
+            thumbnail_options = _apply_packaging_to_project(
+                proj, pkg, variant=style_id, seed=seed, spec=spec
+            )
+            qa_passed = bool(res.readcheck_passed and (-15.0 <= res.lufs <= -13.0))
+            proj.qa_report = {
+                "qa_type": "explainer_qa",
+                "style_id": res.style_id,
+                "passed": qa_passed,
+                "readcheck_passed": bool(res.readcheck_passed),
+                "lufs": float(res.lufs),
+                "true_peak_db": float(res.true_peak_db),
+                "hunter_score": brief.get("hunter_score"),
+                "hunter_sources": brief.get("hunter_sources"),
+            }
+            out = Output(
+                job_id=job.id,
+                channel_id=job.channel_id,
+                path=str(res.video_path),
+                thumbnail_path=thumbnail_options[0] if thumbnail_options else None,
+                caption_text=proj.title,
+                hashtags=list(
+                    ((proj.social_package or {}).get("youtube") or {}).get("hashtags")
+                    or [proj.pillar, "shorts"]
+                ),
+                duration_s=res.duration_s,
+                seed=seed,
+                content_sha256=res.content_sha256,
+                status=OutputStatus.DRAFT.value,
+                social_package=proj.social_package or {},
+            )
+        elif _is_satisfying_template(tpl):
             render_dir.mkdir(parents=True, exist_ok=True)
             out_video_path = render_dir / f"{tpl}_seed_{seed}.mp4"
             video_path, sim_stats, qa_report = render_satisfying_video(
@@ -369,23 +576,31 @@ def build_experiment_worker(
         spec = dict(brief.get("simulation_spec") or {})
         tpl = str(spec.get("template") or "").strip()
         qa = dict(proj.qa_report or {})
-        is_satisfying_qa = (qa.get("qa_type") == "physics_qa") or _is_satisfying_template(tpl)
+        qa_type = qa.get("qa_type")
+        is_physics_qa = (qa_type == "physics_qa") or _is_satisfying_template(tpl)
+        is_explainer_qa = qa_type == "explainer_qa"
 
-        if is_satisfying_qa:
+        if is_physics_qa or is_explainer_qa:
             if qa.get("passed") is not True:
                 raise RuntimeError(
-                    f"Satisfying physics QA failed: {qa.get('failures') or qa}"
+                    f"{qa_type or 'QA'} failed: {qa.get('failures') or qa}"
                 )
+            stage = "explainer_qa" if is_explainer_qa else "physics_qa"
+            reasoning = (
+                "Đã kiểm readcheck, LUFS (-15..-13) và SHA-256; chờ người duyệt."
+                if is_explainer_qa
+                else "Đã kiểm 6-gate Physics QA và SHA-256; chờ người duyệt."
+            )
             session.add(
                 EditorialAudit(
                     project_id=proj.id,
-                    stage="physics_qa",
+                    stage=stage,
                     topic_score=0,
                     rpm_score=0,
                     safety_score=0,
                     policy_flags=["awaiting_human_review"],
                     decision="needs_review",
-                    reasoning="Đã kiểm 6-gate Physics QA và SHA-256; chờ người duyệt.",
+                    reasoning=reasoning,
                     content_sha256=out.content_sha256,
                 )
             )
