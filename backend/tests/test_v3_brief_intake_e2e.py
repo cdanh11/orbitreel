@@ -339,3 +339,51 @@ def test_hunter_api_routes_require_api_key_and_validate(
     assert body["job_id"] > 0
     assert body["step_state"] == "scripted"
     assert body["project_status"] == "scripting"
+
+
+def test_hunter_feedback_route_persists_to_store(
+    client: TestClient,
+    tmp_path: Path,
+) -> None:
+    _ensure_hunter_importable()
+    from hunter.store import BriefStore
+
+    db_file = tmp_path / "hunter_feedback.db"
+
+    unauth = client.post(
+        "/api/projects/hunter/feedback",
+        json={
+            "brief_id": "brief_feedback_001",
+            "decision": "rejected",
+            "reason": "Quá loãng / Cliché",
+            "tags": ["Quá loãng / Cliché"],
+            "db_path": str(db_file),
+        },
+        headers={"X-API-Key": "wrong-key"},
+    )
+    assert unauth.status_code == 401
+
+    resp = client.post(
+        "/api/projects/hunter/feedback",
+        json={
+            "brief_id": "brief_feedback_001",
+            "decision": "rejected",
+            "reason": "Quá loãng / Cliché; Hook yếu",
+            "tags": ["Quá loãng / Cliché", "Hook yếu"],
+            "db_path": str(db_file),
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {
+        "ok": True,
+        "brief_id": "brief_feedback_001",
+        "decision": "rejected",
+    }
+
+    store = BriefStore(db_path=db_file)
+    records = store.list_feedback(limit=10)
+    assert len(records) == 1
+    assert records[0].brief_id == "brief_feedback_001"
+    assert records[0].decision == "rejected"
+    assert "Quá loãng / Cliché" in records[0].reason
+    assert records[0].tags == ["quá loãng / cliché", "hook yếu"]
