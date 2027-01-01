@@ -161,7 +161,7 @@ class YouTubeOutlierAdapter:
 
 
 class RedditJsonAdapter:
-    """Public Reddit .json feed adapter for simulation & visual science subreddits."""
+    """Public Reddit .json feed adapter for simulation, science & curiosity subreddits."""
 
     name = "reddit_json"
     DEFAULT_SUBREDDITS: tuple[str, ...] = (
@@ -169,6 +169,11 @@ class RedditJsonAdapter:
         "oddlysatisfying",
         "dataisbeautiful",
         "interestingasfuck",
+        "todayilearned",
+        "explainlikeimfive",
+        "Damnthatsinteresting",
+        "askscience",
+        "physicsgifs",
     )
 
     def __init__(
@@ -235,19 +240,37 @@ class RedditJsonAdapter:
 
 
 class TrendsAndScienceAdapter:
-    """Google Trends RSS, Hacker News top stories, and Science/Wikipedia RSS adapter."""
+    """Google Trends RSS, Hacker News top stories, and Science/Curiosity RSS adapter."""
 
     name = "trends_and_science"
+    DEFAULT_CURIOSITY_RSS_URLS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+        (
+            "quanta_science",
+            "https://api.quantamagazine.org/feed/",
+            ("science", "curiosity", "quanta"),
+        ),
+        (
+            "sciencedaily_offbeat",
+            "https://www.sciencedaily.com/rss/strange_offbeat.xml",
+            ("science", "weird_fact", "curiosity"),
+        ),
+    )
 
     def __init__(
         self,
         *,
         hn_limit: int = 5,
         science_rss_url: str = "https://en.wikipedia.org/w/api.php?action=featuredfeed&feed=featured&feedformat=rss",
+        curiosity_rss_urls: Sequence[tuple[str, str, tuple[str, ...]]] | None = None,
         client: httpx.Client | None = None,
     ) -> None:
         self.hn_limit = hn_limit
         self.science_rss_url = science_rss_url
+        self.curiosity_rss_urls = (
+            tuple(curiosity_rss_urls)
+            if curiosity_rss_urls is not None
+            else self.DEFAULT_CURIOSITY_RSS_URLS
+        )
         self._client = client
 
     def _parse_rss(
@@ -351,6 +374,22 @@ class TrendsAndScienceAdapter:
                 )
             except httpx.HTTPError as exc:
                 logger.warning("Science RSS error: %s", exc)
+
+            # 4. Weird-science / curiosity RSS endpoints
+            for src_name, rss_url, rss_tags in self.curiosity_rss_urls:
+                try:
+                    cur_resp = client.get(rss_url)
+                    cur_resp.raise_for_status()
+                    signals.extend(
+                        self._parse_rss(
+                            cur_resp.text,
+                            source=src_name,
+                            market=market,
+                            tags=list(rss_tags),
+                        )
+                    )
+                except httpx.HTTPError as exc:
+                    logger.warning("Curiosity RSS error (%s): %s", src_name, exc)
 
             return signals[:limit]
         finally:
