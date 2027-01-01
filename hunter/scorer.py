@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from typing import Literal
 
+from hunter.curiosity import generate_5w1h_angle
 from hunter.schema import ContentBrief, RawSignal, ScoreBreakdown, compute_fingerprint
 
 JUICY_ASMR_TEMPLATES: tuple[str, ...] = (
@@ -13,6 +14,17 @@ JUICY_ASMR_TEMPLATES: tuple[str, ...] = (
     "growing_ball_confinement",
     "melodic_polygon_bounce",
     "gravity_shatter_cascade",
+    "nested_ring_multiply_escape",
+    "dueling_balls_overdrive",
+)
+
+DEFAULT_CLICHE_TERMS: tuple[str, ...] = (
+    "black hole",
+    "elon musk",
+    "bitcoin",
+    "titanic",
+    "bermuda triangle",
+    "chatgpt basics",
 )
 
 DEFAULT_STYLES_DIR = (
@@ -71,6 +83,8 @@ _JUICY_KEYWORDS: dict[str, tuple[str, ...]] = {
     "growing_ball_confinement": ("grow", "growing", "confinement", "cage", "expand", "ball"),
     "melodic_polygon_bounce": ("polygon", "melodic", "chime", "note", "bounce", "hexagon"),
     "gravity_shatter_cascade": ("shatter", "crystal", "glass", "cascade", "domino", "gravity"),
+    "nested_ring_multiply_escape": ("nested", "multiply", "concentric", "multi-ring", "clone"),
+    "dueling_balls_overdrive": ("dueling", "vs", "race", "overdrive", "battle", "two balls"),
 }
 
 _EXPLAINER_STYLE_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -120,7 +134,46 @@ def check_brand_safety(signal: RawSignal) -> tuple[bool, float, list[str]]:
     return True, 95.0, []
 
 
-def score_signal(signal: RawSignal) -> tuple[ScoreBreakdown, list[str]]:
+def compute_cliche_penalty(
+    signal: RawSignal, extra_cliches: list[str] | None = None
+) -> tuple[float, list[str]]:
+    """Return (penalty, matched_terms) for overused/cliche topics."""
+    text = f"{signal.title} {signal.summary} {' '.join(signal.tags)}".lower()
+    terms: list[str] = list(DEFAULT_CLICHE_TERMS)
+    if extra_cliches:
+        for term in extra_cliches:
+            clean = term.strip().lower()
+            if clean and clean not in terms:
+                terms.append(clean)
+
+    matched = [term for term in terms if term in text]
+    if not matched:
+        return 0.0, []
+    penalty = min(45.0, 25.0 + (len(matched) - 1) * 10.0)
+    return penalty, matched
+
+
+def _compute_topic_delta(signal: RawSignal, topic_deltas: dict[str, float] | None) -> float:
+    if not topic_deltas:
+        return 0.0
+    text = f"{signal.title} {signal.summary}".lower()
+    signal_tags = {t.strip().lower() for t in signal.tags if t.strip()}
+    total_delta = 0.0
+    for term, delta in topic_deltas.items():
+        clean = term.strip().lower()
+        if not clean:
+            continue
+        if clean in signal_tags or clean in text:
+            total_delta += delta
+    return max(-25.0, min(12.0, total_delta))
+
+
+def score_signal(
+    signal: RawSignal,
+    *,
+    topic_deltas: dict[str, float] | None = None,
+    extra_cliches: list[str] | None = None,
+) -> tuple[ScoreBreakdown, list[str]]:
     """Compute 5-axis ScoreBreakdown (fail-closed if brand_safety fails)."""
     is_safe, safety_score, reasons = check_brand_safety(signal)
     if not is_safe:
@@ -164,6 +217,9 @@ def score_signal(signal: RawSignal) -> tuple[ScoreBreakdown, list[str]]:
             "scale",
             "loop",
             "satisfying",
+            "weird",
+            "secret",
+            "hidden",
         )
         if kw in text
     )
@@ -184,6 +240,9 @@ def score_signal(signal: RawSignal) -> tuple[ScoreBreakdown, list[str]]:
             "breakthrough",
             "vs",
             "how",
+            "why",
+            "what if",
+            "?",
         )
         if kw in text
     )
@@ -196,12 +255,19 @@ def score_signal(signal: RawSignal) -> tuple[ScoreBreakdown, list[str]]:
     )
     render_fit = min(100.0, 55.0 + max(asmr_hits, explainer_hits) * 12.0)
 
+    cliche_penalty, _ = compute_cliche_penalty(signal, extra_cliches=extra_cliches)
+    topic_delta = _compute_topic_delta(signal, topic_deltas)
+    net_adjustment = topic_delta - cliche_penalty
+
+    def _clamp(val: float) -> float:
+        return round(max(0.0, min(100.0, val + net_adjustment)), 2)
+
     return (
         ScoreBreakdown(
-            outlier_signal=round(outlier, 2),
-            visual_hook_2s=round(visual_hook, 2),
-            escalation_climax=round(escalation, 2),
-            zero_cost_render_fit=round(render_fit, 2),
+            outlier_signal=_clamp(outlier),
+            visual_hook_2s=_clamp(visual_hook),
+            escalation_climax=_clamp(escalation),
+            zero_cost_render_fit=_clamp(render_fit),
             brand_safety=safety_score,
         ),
         [],
@@ -248,25 +314,26 @@ def build_brief(
     *,
     min_score: float = 50.0,
     styles_dir: Path | None = None,
+    topic_deltas: dict[str, float] | None = None,
+    extra_cliches: list[str] | None = None,
+    use_llm: bool = True,
 ) -> ContentBrief | None:
     """Score, gatekeep, route, and package a RawSignal into a ContentBrief."""
-    score, reasons = score_signal(signal)
+    score, reasons = score_signal(
+        signal, topic_deltas=topic_deltas, extra_cliches=extra_cliches
+    )
     if reasons or score.brand_safety <= 0.0 or score.total < min_score:
         return None
 
+    cliche_penalty, _ = compute_cliche_penalty(signal, extra_cliches=extra_cliches)
     target_engine, template_id = route_signal(signal, styles_dir=styles_dir)
     fp = compute_fingerprint(signal.title, target_engine, template_id)
+    angle = generate_5w1h_angle(signal, use_llm=use_llm)
 
     if target_engine == "juicy_asmr":
-        hook = f"0-2s kinetic physics hook inspired by: {signal.title}"
-        arc = f"Escalating collision tempo & visual energy using {template_id}"
-        payoff = "High-energy Act-3 glass/crystal shatter climax"
         audio_spec = {"melody": "pentatonic_arpeggio", "target_lufs": -14.0}
         render_params = {"width": 1080, "height": 1920, "fps": 60, "duration_s": 20.0}
     else:
-        hook = f"0-2s 3D visual question: {signal.title}"
-        arc = f"Structured 3D visual breakdown in {template_id} style"
-        payoff = "Clear visual synthesis & takeaway"
         audio_spec = {"voice": "neural_tts", "target_lufs": -14.0}
         render_params = {"aspect": "9:16", "fps": 60, "style_id": template_id}
 
@@ -274,9 +341,13 @@ def build_brief(
         target_engine=target_engine,
         template_id=template_id,
         market=signal.market,
-        hook_concept=hook,
-        escalation_arc=arc,
-        climax_payoff=payoff,
+        hook_concept=angle["hook_concept"],
+        escalation_arc=angle["escalation_arc"],
+        climax_payoff=angle["climax_payoff"],
+        curiosity_question=angle["curiosity_question"],
+        angle_type=angle["angle_type"],
+        script_beats=angle["script_beats"],
+        cliche_penalty=cliche_penalty,
         audio_spec=audio_spec,
         render_params=render_params,
         sources=[signal],
