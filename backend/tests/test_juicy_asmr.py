@@ -39,6 +39,8 @@ def test_default_resolution_is_native_1080x1920_60fps_no_720p_cap() -> None:
         "growing_ball_confinement",
         "melodic_polygon_bounce",
         "gravity_shatter_cascade",
+        "nested_ring_multiply_escape",
+        "dueling_balls_overdrive",
     }
     assert set(MELODY_PRESETS) >= {
         "pentatonic_arpeggio",
@@ -135,5 +137,57 @@ def test_render_juicy_scenario_passes_all_6_qa_gates(
     assert qa.metrics["width"] == 360
     assert qa.metrics["height"] == 640
     assert abs(qa.metrics["fps"] - 30.0) <= 0.5
+    assert -15.0 <= qa.metrics["lufs"] <= -13.0
+    assert qa.metrics["true_peak_dbtp"] <= -1.0
+
+
+def test_nested_ring_multiply_escape_multiplies_and_conserves_balls(tmp_path: Path) -> None:
+    """nested_ring_multiply_escape multiplies balls, breaks all 5 rings, and passes 6 QA gates."""
+    out_mp4 = tmp_path / "nested_ring_multiply_escape.mp4"
+    video_path, stats, qa = render_juicy_scenario(
+        "nested_ring_multiply_escape",
+        seed=42,
+        out_path=out_mp4,
+        width=360,
+        height=640,
+        fps=30,
+        duration_s=8.0,
+        melody="pentatonic_arpeggio",
+        palette="obsidian_neon",
+    )
+    assert video_path.exists()
+    assert stats.total_spawned > 1
+    assert stats.total_spawned <= 16
+    assert stats.active == stats.total_spawned
+    assert stats.max_overlap_ratio <= 0.18
+    assert stats.stuck_count == 0
+    assert stats.extra.get("climax_triggered") is True
+    assert qa.passed, f"nested_ring_multiply_escape failed QA: {qa.failures} | {qa.metrics}"
+    assert all(qa.checks.values())
+    assert -15.0 <= qa.metrics["lufs"] <= -13.0
+    assert qa.metrics["true_peak_dbtp"] <= -1.0
+
+
+def test_dueling_balls_overdrive_rival_collisions_and_climax(tmp_path: Path) -> None:
+    """dueling_balls_overdrive triggers rival hits, arena shatter climax, and passes 6 QA gates."""
+    out_mp4 = tmp_path / "dueling_balls_overdrive.mp4"
+    video_path, stats, qa = render_juicy_scenario(
+        "dueling_balls_overdrive",
+        seed=42,
+        out_path=out_mp4,
+        width=360,
+        height=640,
+        fps=30,
+        duration_s=8.0,
+        melody="bell_cascade",
+        palette="obsidian_neon",
+    )
+    assert video_path.exists()
+    assert stats.total_spawned == 2
+    assert stats.active == 2
+    assert stats.extra.get("rival_collisions", 0) >= 1
+    assert stats.extra.get("climax_triggered") is True
+    assert qa.passed, f"dueling_balls_overdrive failed QA: {qa.failures} | {qa.metrics}"
+    assert all(qa.checks.values())
     assert -15.0 <= qa.metrics["lufs"] <= -13.0
     assert qa.metrics["true_peak_dbtp"] <= -1.0
