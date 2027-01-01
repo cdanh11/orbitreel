@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
+import math
 import os
 import re
+import struct
 import subprocess
+import wave
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +19,9 @@ from pydantic import BaseModel
 from app.core import ffmpeg as ff
 from app.core.config import get_settings
 from app.core.paths import EXPLAINER_ENGINE_DIR
+from app.render.explainer_5w1h_scene import generate_5w1h_scene_html
+
+logger = logging.getLogger(__name__)
 
 _STYLES_DIR = EXPLAINER_ENGINE_DIR / "styles"
 _RENDER_SCRIPT = EXPLAINER_ENGINE_DIR / "core" / "render" / "render-video.mjs"
@@ -229,6 +236,185 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _extract_narration_text(brief_dict: dict[str, Any]) -> str:
+    """Collect spoken English narration text from curiosity_question, script_beats, and payoff."""
+    parts: list[str] = []
+    question = str(brief_dict.get("curiosity_question") or "").strip()
+    if question:
+        parts.append(question)
+    for beat in brief_dict.get("script_beats") or []:
+        if isinstance(beat, dict):
+            text = str(
+                beat.get("narration")
+                or beat.get("text")
+                or beat.get("line")
+                or beat.get("caption")
+                or ""
+            ).strip()
+        else:
+            text = str(beat or "").strip()
+        if text:
+            parts.append(text)
+    payoff = str(
+        brief_dict.get("payoff")
+        or brief_dict.get("reveal")
+        or brief_dict.get("answer")
+        or ""
+    ).strip()
+    if payoff:
+        parts.append(payoff)
+    return " ".join(parts).strip()
+
+
+def _write_ambient_bed_wav(
+    out_wav: Path, duration_s: float, *, rhythmic_pulse: bool = False
+) -> Path:
+    """Synthesize a deterministic non-silent ambient drone (plus optional pulse) WAV."""
+    sample_rate = 44100
+    dur = max(1.0, float(duration_s) if duration_s > 0 else 6.0)
+    total_samples = int(round(dur * sample_rate))
+    out_wav = Path(out_wav)
+    out_wav.parent.mkdir(parents=True, exist_ok=True)
+
+    two_pi = 2.0 * math.pi
+    buf = bytearray(total_samples * 2)
+    for idx in range(total_samples):
+        t = idx / sample_rate
+        # Warm harmonic pad (110 Hz + 164.81 Hz + 220 Hz)
+        pad = (
+            0.45 * math.sin(two_pi * 110.0 * t)
+            + 0.30 * math.sin(two_pi * 164.81 * t)
+            + 0.20 * math.sin(two_pi * 220.0 * t)
+        )
+        env = 0.85 + 0.15 * math.sin(two_pi * 0.25 * t)
+        sample = pad * env * 0.22
+        if rhythmic_pulse:
+            beat_phase = (t * 2.0) % 1.0
+            pulse_env = math.exp(-beat_phase * 14.0)
+            sample += 0.14 * pulse_env * math.sin(two_pi * 440.0 * t)
+        val = max(-32767, min(32767, int(round(sample * 32767.0))))
+        struct.pack_into("<h", buf, idx * 2, val)
+
+    with wave.open(str(out_wav), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(bytes(buf))
+    return out_wav
+
+
+def _synthesize_narration_wav(narration_text: str, out_wav: Path) -> Path | None:
+    """Synthesize spoken English narration via OR-08 voice_verified; return None if offline."""
+    if not narration_text.strip():
+        return None
+    try:
+        from app.render.voice_verified import synthesize_verified_voiceover
+
+        result = synthesize_verified_voiceover(
+            text=narration_text,
+            language="en",
+            out_wav=out_wav,
+            out_json=out_wav.with_suffix(".json"),
+            out_srt=out_wav.with_suffix(".srt"),
+            rate="+6%",
+        )
+        return result.wav_path if result.wav_path.is_file() else None
+    except Exception as exc:
+        logger.warning(
+            "OR-08 narration synthesis unavailable, falling back to ambient bed: %s", exc
+        )
+        return None
+
+
+def _ensure_audio_track(
+    raw_mp4: Path,
+    brief_dict: dict[str, Any],
+    out_wav: Path,
+) -> Path:
+    """Ensure ``raw_mp4`` has an audio stream before 2-pass loudnorm.
+
+    If ``raw_mp4`` lacks an audio stream (checked via ffprobe), synthesizes spoken English
+    narration when ``script_beats`` narration is present (falling back to a rhythmic
+    ambient bed when offline/in unit tests) mixed with a -22 dB ambient bed, and muxes
+    it into a new MP4 returned for loudnorm.
+    """
+    try:
+        info = ff.probe(raw_mp4)
+    except (ff.FFmpegError, OSError, json.JSONDecodeError, ValueError) as exc:
+        raise ExplainerRenderError(f"ffprobe failed on raw MP4 {raw_mp4}: {exc}") from exc
+
+    if info.has_audio:
+        return raw_mp4
+
+    out_wav = Path(out_wav)
+    duration_s = info.duration if info.duration > 0 else 10.0
+    narration_text = _extract_narration_text(brief_dict)
+    has_beats = bool(brief_dict.get("script_beats") or brief_dict.get("curiosity_question"))
+
+    narration_wav: Path | None = None
+    if has_beats and narration_text:
+        narration_wav = _synthesize_narration_wav(
+            narration_text, out_wav.with_suffix(".narration.wav")
+        )
+
+    ffmpeg_bin = str(get_settings().resolve_ffmpeg())
+    if narration_wav is not None and narration_wav.is_file():
+        bed_wav = _write_ambient_bed_wav(
+            out_wav.with_suffix(".bed.wav"), duration_s, rhythmic_pulse=False
+        )
+        _run_checked(
+            [
+                ffmpeg_bin,
+                "-y",
+                "-i",
+                str(narration_wav),
+                "-i",
+                str(bed_wav),
+                "-filter_complex",
+                "[1:a]volume=-22dB[bed];[0:a][bed]amix=inputs=2:duration=longest:dropout_transition=2[aout]",
+                "-map",
+                "[aout]",
+                "-ar",
+                "44100",
+                "-ac",
+                "1",
+                str(out_wav),
+            ],
+            label="ffmpeg mix narration and ambient bed",
+            timeout=120,
+        )
+        for tmp in (narration_wav, bed_wav):
+            if tmp.exists():
+                tmp.unlink()
+    else:
+        _write_ambient_bed_wav(out_wav, duration_s, rhythmic_pulse=has_beats)
+
+    muxed_mp4 = raw_mp4.with_suffix(".muxed.mp4")
+    _run_checked(
+        [
+            ffmpeg_bin,
+            "-y",
+            "-i",
+            str(raw_mp4),
+            "-i",
+            str(out_wav),
+            "-c:v",
+            "copy",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-shortest",
+            "-movflags",
+            "+faststart",
+            str(muxed_mp4),
+        ],
+        label="ffmpeg mux audio track",
+        timeout=180,
+    )
+    return muxed_mp4
+
+
 def render_explainer_brief(
     brief_dict: dict[str, Any],
     *,
@@ -236,13 +422,9 @@ def render_explainer_brief(
     aspect: str = "9:16",
     run_readcheck: bool = True,
 ) -> ExplainerRenderResult:
-    """Validate, readcheck, render, loudnorm (-14 LUFS), probe, and hash an explainer brief."""
-    style_id = str(brief_dict.get("style_id") or "").strip()
-    available_styles = list_explainer_styles()
-    if not style_id or style_id not in available_styles:
-        raise ExplainerRenderError(f"Unknown explainer style: {style_id!r}")
-
+    """Validate, readcheck, render, attach audio, loudnorm (-14 LUFS), probe, and hash."""
     _validate_aspect(aspect)
+    is_custom_5w1h = bool(brief_dict.get("script_beats") or brief_dict.get("curiosity_question"))
 
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -253,23 +435,48 @@ def render_explainer_brief(
     )
 
     readcheck_passed = False
-    if run_readcheck:
-        _run_checked(
-            ["node", str(_READCHECK_SCRIPT), style_id, "--aspect", aspect],
-            label="explainer readcheck",
-            cwd=EXPLAINER_ENGINE_DIR,
-            timeout=300,
+    if is_custom_5w1h:
+        style_id = str(brief_dict.get("style_id") or "explainer-5w1h").strip() or "explainer-5w1h"
+        html_path, _ = generate_5w1h_scene_html(
+            brief_dict,
+            out_dir / f"{style_id}.html",
+            aspect=aspect,
         )
-        readcheck_passed = True
+        raw_mp4 = out_dir / f"{style_id}.raw.mp4"
+        final_mp4 = out_dir / f"{style_id}.mp4"
+        render_cmd = [
+            "node",
+            str(_RENDER_SCRIPT),
+            str(html_path),
+            "--aspect",
+            aspect,
+            "--out",
+            str(raw_mp4),
+        ]
+    else:
+        style_id = str(brief_dict.get("style_id") or "").strip()
+        available_styles = list_explainer_styles()
+        if not style_id or style_id not in available_styles:
+            raise ExplainerRenderError(f"Unknown explainer style: {style_id!r}")
 
-    raw_mp4 = out_dir / f"{style_id}.raw.mp4"
-    final_mp4 = out_dir / f"{style_id}.mp4"
-    render_cmd = build_render_command(
-        style_id,
-        raw_mp4,
-        aspect=aspect,
-        brief_json_path=brief_json_path,
-    )
+        if run_readcheck:
+            _run_checked(
+                ["node", str(_READCHECK_SCRIPT), style_id, "--aspect", aspect],
+                label="explainer readcheck",
+                cwd=EXPLAINER_ENGINE_DIR,
+                timeout=300,
+            )
+            readcheck_passed = True
+
+        raw_mp4 = out_dir / f"{style_id}.raw.mp4"
+        final_mp4 = out_dir / f"{style_id}.mp4"
+        render_cmd = build_render_command(
+            style_id,
+            raw_mp4,
+            aspect=aspect,
+            brief_json_path=brief_json_path,
+        )
+
     _run_checked(
         render_cmd,
         label="explainer render-video",
@@ -279,9 +486,13 @@ def render_explainer_brief(
     if not raw_mp4.is_file():
         raise ExplainerRenderError(f"render-video.mjs did not produce output MP4: {raw_mp4}")
 
-    lufs, true_peak_db = _normalize_audio_two_pass(raw_mp4, final_mp4)
-    if raw_mp4.exists() and raw_mp4 != final_mp4:
-        raw_mp4.unlink()
+    audio_wav = out_dir / f"{style_id}.audio.wav"
+    raw_with_audio = _ensure_audio_track(raw_mp4, brief_dict, audio_wav)
+
+    lufs, true_peak_db = _normalize_audio_two_pass(raw_with_audio, final_mp4)
+    for tmp_file in (raw_mp4, raw_with_audio, audio_wav):
+        if tmp_file.exists() and tmp_file != final_mp4:
+            tmp_file.unlink()
 
     try:
         info = ff.probe(final_mp4)
