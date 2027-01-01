@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Literal
 
-from hunter.schema import ContentBrief, RawSignal
+from hunter.schema import ContentBrief, FeedbackRecord, RawSignal
 from hunter.scorer import build_brief, score_signal
 from hunter.sources import (
     CuratedSocialDropAdapter,
@@ -45,6 +45,13 @@ def _build_parser() -> argparse.ArgumentParser:
     propose_p.add_argument("--limit", type=int, default=10)
     propose_p.add_argument("--db", type=Path, default=DEFAULT_DB_PATH)
 
+    fb_p = sub.add_parser("feedback", help="Record human approval/rejection feedback")
+    fb_p.add_argument("--brief-id", required=True)
+    fb_p.add_argument("--decision", choices=["approved", "rejected"], required=True)
+    fb_p.add_argument("--reason", default="")
+    fb_p.add_argument("--tags", default="")
+    fb_p.add_argument("--db", type=Path, default=DEFAULT_DB_PATH)
+
     return parser
 
 
@@ -66,11 +73,20 @@ def _cmd_scan(
         signals.extend(adapter.fetch(market=market, limit=limit))
 
     store = BriefStore(db_path=db_path)
+    adjustments = store.get_topic_adjustments()
+    topic_deltas = adjustments["topic_deltas"]
+    extra_cliches = adjustments["extra_cliches"]
+
     briefs: list[ContentBrief] = []
     rejected = 0
     duplicates = 0
     for sig in signals:
-        brief = build_brief(sig, min_score=min_score)
+        brief = build_brief(
+            sig,
+            min_score=min_score,
+            topic_deltas=topic_deltas,
+            extra_cliches=extra_cliches,
+        )
         if brief is None:
             rejected += 1
             continue
@@ -100,10 +116,22 @@ def _cmd_ingest(
     min_score: float,
     db_path: Path,
 ) -> dict[str, object]:
+    store = BriefStore(db_path=db_path)
+    adjustments = store.get_topic_adjustments()
+    topic_deltas = adjustments["topic_deltas"]
+    extra_cliches = adjustments["extra_cliches"]
+
     adapter = CuratedSocialDropAdapter()
     signal = adapter.ingest_drop(url=url, notes=notes, title=title, market=market)
-    score, reasons = score_signal(signal)
-    brief = build_brief(signal, min_score=min_score)
+    score, reasons = score_signal(
+        signal, topic_deltas=topic_deltas, extra_cliches=extra_cliches
+    )
+    brief = build_brief(
+        signal,
+        min_score=min_score,
+        topic_deltas=topic_deltas,
+        extra_cliches=extra_cliches,
+    )
     if brief is None:
         return {
             "status": "rejected",
@@ -111,7 +139,6 @@ def _cmd_ingest(
             "score": score.model_dump(mode="json"),
         }
 
-    store = BriefStore(db_path=db_path)
     if store.is_duplicate(brief.fingerprint):
         return {
             "status": "duplicate",
@@ -135,6 +162,31 @@ def _cmd_propose(
         "market": market,
         "count": len(briefs),
         "briefs": [b.model_dump(mode="json") for b in briefs],
+    }
+
+
+def _cmd_feedback(
+    *,
+    brief_id: str,
+    decision: Literal["approved", "rejected"],
+    reason: str,
+    tags_raw: str,
+    db_path: Path,
+) -> dict[str, object]:
+    tags = [t.strip().lower() for t in tags_raw.split(",") if t.strip()]
+    record = FeedbackRecord(
+        brief_id=brief_id,
+        decision=decision,
+        reason=reason,
+        tags=tags,
+    )
+    store = BriefStore(db_path=db_path)
+    row_id = store.record_feedback(record)
+    return {
+        "status": "recorded",
+        "id": row_id,
+        "feedback": record.model_dump(mode="json"),
+        "adjustments": store.get_topic_adjustments(),
     }
 
 
@@ -164,6 +216,14 @@ def main(argv: list[str] | None = None) -> int:
         result = _cmd_propose(
             market=args.market,
             limit=args.limit,
+            db_path=args.db,
+        )
+    elif args.command == "feedback":
+        result = _cmd_feedback(
+            brief_id=args.brief_id,
+            decision=args.decision,
+            reason=args.reason,
+            tags_raw=args.tags,
             db_path=args.db,
         )
     else:
