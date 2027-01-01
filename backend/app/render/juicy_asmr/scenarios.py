@@ -14,6 +14,7 @@ from PIL import Image, ImageDraw
 from app.render.juicy_asmr.juice_fx import (
     JuiceFXSystem,
     JuicyPalette,
+    ShockwaveRing,
     apply_camera_shake,
     blit_additive_sprite,
     create_obsidian_backdrop,
@@ -35,6 +36,8 @@ JUICY_SCENARIOS: tuple[str, ...] = (
     "growing_ball_confinement",
     "melodic_polygon_bounce",
     "gravity_shatter_cascade",
+    "nested_ring_multiply_escape",
+    "dueling_balls_overdrive",
 )
 
 
@@ -68,6 +71,17 @@ class _PolygonLayer:
     omega: float
     color: tuple[int, int, int]
     hp: int
+    alive: bool = True
+
+
+@dataclass(slots=True)
+class _ConcentricRing:
+    body: pymunk.Body
+    shapes: list[pymunk.Segment]
+    radius: float
+    base_omega: float
+    phase: float
+    color: tuple[int, int, int]
     alive: bool = True
 
 
@@ -220,6 +234,119 @@ def _render_segments_world(
         _draw_glowing_segment(draw, (p0.x, p0.y), (p1.x, p1.y), color, width)
 
 
+def _boost_ball_speed(
+    ball: _DynamicBall,
+    boost_factor: float,
+    min_speed: float,
+    max_speed: float,
+) -> None:
+    vx, vy = ball.body.velocity
+    spd = math.hypot(vx, vy)
+    if spd < 1e-3:
+        ball.body.velocity = (min_speed * 0.7, -min_speed * 0.7)
+        return
+    new_spd = min(max_speed, max(min_speed, spd * boost_factor))
+    scale_v = new_spd / spd
+    ball.body.velocity = (vx * scale_v, vy * scale_v)
+
+
+def _shatter_body_segments(
+    space: pymunk.Space,
+    body: pymunk.Body,
+    segments: list[pymunk.Segment],
+    fx: JuiceFXSystem,
+    impulse: float,
+    color: tuple[int, int, int],
+    sparks: int = 3,
+    shatter_shards: int = 4,
+) -> None:
+    for seg in segments:
+        p_w = body.local_to_world((seg.a + seg.b) * 0.5)
+        fx.emit_collision(
+            p_w.x,
+            p_w.y,
+            impulse,
+            color,
+            sparks=sparks,
+            shatter_shards=shatter_shards,
+        )
+        space.remove(seg)
+    segments.clear()
+
+
+def _try_multiply_balls(
+    space: pymunk.Space,
+    balls: list[_DynamicBall],
+    rings: list[_ConcentricRing],
+    cx: float,
+    cy: float,
+    width: int,
+    height: int,
+    margin: float,
+    seg_thick: float,
+    ball_colors: list[tuple[int, int, int]],
+    max_balls: int = 16,
+) -> int:
+    """Split/multiply existing balls (1 -> 2 -> 4 -> 8 -> 16) without overlap."""
+    target_total = min(max_balls, len(balls) * 2)
+    spawned_now = 0
+    snapshot = list(balls)
+    for src in snapshot:
+        if len(balls) >= target_total:
+            break
+        sx, sy = float(src.body.position.x), float(src.body.position.y)
+        svx, svy = float(src.body.velocity.x), float(src.body.velocity.y)
+        offset_dist = src.radius * 2.55
+        chosen_pos: tuple[float, float] | None = None
+        for k in range(12):
+            ang = k * (2.0 * math.pi / 12.0) + 0.35
+            nx = sx + math.cos(ang) * offset_dist
+            ny = sy + math.sin(ang) * offset_dist
+            if (
+                nx < margin + src.radius + 4.0
+                or nx > width - margin - src.radius - 4.0
+                or ny < margin + src.radius + 4.0
+                or ny > height - margin - src.radius - 4.0
+            ):
+                continue
+            if any(
+                math.hypot(nx - other.body.position.x, ny - other.body.position.y)
+                < (src.radius + other.radius) * 1.22
+                for other in balls
+            ):
+                continue
+            dist_c = math.hypot(nx - cx, ny - cy)
+            if any(
+                ring.alive and abs(dist_c - ring.radius) < src.radius + seg_thick + 3.0
+                for ring in rings
+            ):
+                continue
+            chosen_pos = (nx, ny)
+            break
+        if chosen_pos is None:
+            continue
+        col = ball_colors[len(balls) % len(ball_colors)]
+        rot_ang = 0.55 if len(balls) % 2 == 0 else -0.55
+        cos_a, sin_a = math.cos(rot_ang), math.sin(rot_ang)
+        nvx = svx * cos_a - svy * sin_a
+        nvy = svx * sin_a + svy * cos_a
+        balls.append(
+            _spawn_ball(
+                space,
+                x=chosen_pos[0],
+                y=chosen_pos[1],
+                vx=nvx,
+                vy=nvy,
+                radius=src.radius,
+                color=col,
+                glow=col,
+                elasticity=0.96,
+            )
+        )
+        spawned_now += 1
+    return spawned_now
+
+
 def render_juicy_scenario(
     scenario: str,
     *,
@@ -245,6 +372,8 @@ def render_juicy_scenario(
     total_frames = max(1, int(round(float(duration_s) * int(fps))))
     dt_frame = 1.0 / float(fps)
     substeps = max(4, int(math.ceil(240.0 / float(fps))))
+    if scenario == "nested_ring_multiply_escape":
+        substeps = max(substeps, 12)
 
     gravity_y = 900.0 * scale if scenario == "gravity_shatter_cascade" else 520.0 * scale
     space = create_space(gravity=(0.0, gravity_y), iterations=35, damping=0.999)
@@ -276,6 +405,17 @@ def render_juicy_scenario(
     layers: list[_PolygonLayer] = []
     crystal_bars: list[_CrystalBar] = []
     bumper_segs: list[pymunk.Segment] = []
+    nested_rings: list[_ConcentricRing] = []
+    arena_body: pymunk.Body | None = None
+    arena_segs: list[pymunk.Segment] = []
+    arena_r = float(width) * 0.39
+    arena_shattered = False
+    next_pulse_t = 1.4
+    pulse_interval = 1.4
+    pulse_glow_age = -1.0
+    impact_energy = 0.0
+    energy_threshold = 28.0
+    rival_collisions = 0
     climax_triggered = False
 
     ball_colors = [pal.primary, pal.secondary, pal.accent, pal.crystal, pal.primary]
@@ -424,6 +564,95 @@ def render_juicy_scenario(
                     elasticity=0.95,
                 )
             )
+
+    elif scenario == "nested_ring_multiply_escape":
+        ring_radii = [
+            width * 0.13,
+            width * 0.20,
+            width * 0.27,
+            width * 0.34,
+            width * 0.41,
+        ]
+        ring_omegas = [1.85, -1.50, 1.25, -1.00, 0.80]
+        for idx, (r_val, omega_val) in enumerate(zip(ring_radii, ring_omegas, strict=True)):
+            r_body = pymunk.Body(body_type=pymunk.Body.KINEMATIC)
+            r_body.position = (cx, cy)
+            r_body.angle = idx * 1.25
+            r_body.angular_velocity = omega_val
+            space.add(r_body)
+            r_segs = _build_ring_segments(
+                space,
+                r_body,
+                r_val,
+                n_segs=32,
+                gap_count=5,
+                thickness=seg_thick,
+                elasticity=0.98,
+            )
+            nested_rings.append(
+                _ConcentricRing(
+                    body=r_body,
+                    shapes=r_segs,
+                    radius=r_val,
+                    base_omega=omega_val,
+                    phase=idx * 0.9,
+                    color=ball_colors[idx % len(ball_colors)],
+                )
+            )
+        balls.append(
+            _spawn_ball(
+                space,
+                x=cx,
+                y=cy - 8.0 * scale,
+                vx=210.0 * scale,
+                vy=-240.0 * scale,
+                radius=max(6.0, 14.0 * scale),
+                color=pal.primary,
+                glow=pal.primary,
+                elasticity=0.96,
+            )
+        )
+
+    elif scenario == "dueling_balls_overdrive":
+        arena_body = pymunk.Body(body_type=pymunk.Body.KINEMATIC)
+        arena_body.position = (cx, cy)
+        arena_body.angular_velocity = 0.95
+        space.add(arena_body)
+        arena_segs = _build_polygon_segments(
+            space,
+            arena_body,
+            arena_r,
+            sides=8,
+            thickness=seg_thick,
+            elasticity=0.98,
+        )
+        # 2 rival neon balls: Cyan (pal.primary) vs Magenta (pal.secondary)
+        balls.append(
+            _spawn_ball(
+                space,
+                x=cx - arena_r * 0.30,
+                y=cy,
+                vx=320.0 * scale,
+                vy=-160.0 * scale,
+                radius=max(7.0, 20.0 * scale),
+                color=pal.primary,
+                glow=pal.primary,
+                elasticity=0.98,
+            )
+        )
+        balls.append(
+            _spawn_ball(
+                space,
+                x=cx + arena_r * 0.30,
+                y=cy,
+                vx=-320.0 * scale,
+                vy=-152.0 * scale,
+                radius=max(7.0, 20.0 * scale),
+                color=pal.secondary,
+                glow=pal.secondary,
+                elasticity=0.98,
+            )
+        )
 
     fx = JuiceFXSystem(seed=seed)
     backdrop = create_obsidian_backdrop(width, height, pal)
@@ -640,6 +869,186 @@ def render_juicy_scenario(
                             if shattered_n >= max(3, len(crystal_bars) // 2):
                                 climax_triggered = True
 
+                    elif scenario == "nested_ring_multiply_escape":
+                        fx.emit_collision(
+                            ex, ey, ev.impulse, pal.primary, sparks=7, crack=True
+                        )
+                        for b in balls:
+                            _boost_ball_speed(
+                                b,
+                                boost_factor=1.015,
+                                min_speed=200.0 * scale,
+                                max_speed=580.0 * scale,
+                            )
+
+                    elif scenario == "dueling_balls_overdrive":
+                        if ev.kind == "ball_ball":
+                            rival_collisions += 1
+                            fx.emit_collision(
+                                ex, ey, ev.impulse * 1.25, pal.primary, sparks=8, crack=False
+                            )
+                            fx.emit_collision(
+                                ex, ey, ev.impulse * 1.25, pal.secondary, sparks=8, crack=False
+                            )
+                            events[ev_idx] = CollisionEvent(
+                                t_sec=ev.t_sec,
+                                x_norm=ev.x_norm,
+                                y_norm=ev.y_norm,
+                                impulse=ev.impulse * 1.35,
+                                kind="shatter",
+                            )
+                            impact_energy += 2.5 + min(3.0, ev.impulse / max(1.0, 120.0 * scale))
+                        else:
+                            fx.emit_collision(
+                                ex,
+                                ey,
+                                ev.impulse,
+                                pal.accent,
+                                sparks=6,
+                                crack=not arena_shattered,
+                            )
+                            impact_energy += 0.8 + min(2.0, ev.impulse / max(1.0, 140.0 * scale))
+                            if not arena_shattered:
+                                max_r = min(arena_r * 0.28, 44.0 * scale)
+                                for b_idx, b in enumerate(balls):
+                                    new_r = min(max_r, b.radius * 1.012)
+                                    other = balls[1 - b_idx]
+                                    dist_other = math.hypot(
+                                        float(b.body.position.x - other.body.position.x),
+                                        float(b.body.position.y - other.body.position.y),
+                                    )
+                                    dist_c = math.hypot(
+                                        float(b.body.position.x - cx),
+                                        float(b.body.position.y - cy),
+                                    )
+                                    if (
+                                        new_r > b.radius
+                                        and dist_other >= (new_r + other.radius) * 1.08
+                                        and dist_c + new_r < arena_r - seg_thick - 4.0 * scale
+                                    ):
+                                        b.radius = new_r
+                                        b.shape.unsafe_set_radius(b.radius)
+                                    _boost_ball_speed(
+                                        b,
+                                        boost_factor=1.015,
+                                        min_speed=240.0 * scale,
+                                        max_speed=1020.0 * scale,
+                                    )
+
+                        if (
+                            not arena_shattered
+                            and arena_body is not None
+                            and (impact_energy >= energy_threshold or t_sec >= duration_s * 0.70)
+                        ):
+                            arena_shattered = True
+                            climax_triggered = True
+                            _shatter_body_segments(
+                                space,
+                                arena_body,
+                                arena_segs,
+                                fx,
+                                impulse=max(ev.impulse * 1.5, 420.0),
+                                color=pal.accent,
+                                sparks=3,
+                                shatter_shards=4,
+                            )
+                            events[ev_idx] = CollisionEvent(
+                                t_sec=ev.t_sec,
+                                x_norm=ev.x_norm,
+                                y_norm=ev.y_norm,
+                                impulse=ev.impulse * 1.7,
+                                kind="shatter",
+                            )
+
+                # Per-frame scenario dynamics
+                if scenario == "nested_ring_multiply_escape":
+                    for ring in nested_rings:
+                        if ring.alive:
+                            ring.body.angular_velocity = ring.base_omega * (
+                                1.0 + 0.28 * math.sin(t_sec * 1.8 + ring.phase)
+                            )
+                    shattered_any = False
+                    for ring in nested_rings:
+                        if not ring.alive:
+                            continue
+                        escaped = any(
+                            math.hypot(
+                                float(b.body.position.x - cx),
+                                float(b.body.position.y - cy),
+                            )
+                            > ring.radius + b.radius * 0.55
+                            for b in balls
+                        )
+                        # Time fallback ensures all 5 rings break for a guaranteed climax
+                        fallback_break = t_sec >= duration_s * 0.72
+                        if escaped or fallback_break:
+                            ring.alive = False
+                            shattered_any = True
+                            _shatter_body_segments(
+                                space,
+                                ring.body,
+                                ring.shapes,
+                                fx,
+                                impulse=480.0,
+                                color=ring.color,
+                                sparks=3,
+                                shatter_shards=4,
+                            )
+                            events.append(
+                                CollisionEvent(
+                                    t_sec=t_sec,
+                                    x_norm=0.5,
+                                    y_norm=0.48,
+                                    impulse=520.0,
+                                    kind="shatter",
+                                )
+                            )
+                            _try_multiply_balls(
+                                space,
+                                balls,
+                                nested_rings,
+                                cx=cx,
+                                cy=cy,
+                                width=width,
+                                height=height,
+                                margin=margin,
+                                seg_thick=seg_thick,
+                                ball_colors=ball_colors,
+                                max_balls=16,
+                            )
+                            if fallback_break:
+                                break
+                    if shattered_any and not any(r.alive for r in nested_rings):
+                        climax_triggered = True
+
+                elif scenario == "dueling_balls_overdrive":
+                    if pulse_glow_age >= 0.0:
+                        pulse_glow_age += dt_frame
+                        if pulse_glow_age >= 0.55:
+                            pulse_glow_age = -1.0
+                    if not arena_shattered and t_sec >= next_pulse_t:
+                        next_pulse_t += pulse_interval
+                        space.gravity = (0.0, -space.gravity[1])
+                        pulse_glow_age = 0.0
+                        for b in balls:
+                            _boost_ball_speed(
+                                b,
+                                boost_factor=1.18,
+                                min_speed=260.0 * scale,
+                                max_speed=1050.0 * scale,
+                            )
+                        fx.rings.append(
+                            ShockwaveRing(
+                                x=cx,
+                                y=cy,
+                                start_radius=arena_r * 0.82,
+                                end_radius=arena_r * 1.22,
+                                color=pal.accent,
+                                max_age_s=0.55,
+                                thickness=max(3, int(6 * scale)),
+                            )
+                        )
+
                 # Track overlap & ball motion
                 ov = _compute_max_overlap(balls)
                 if ov > max_overlap_ratio:
@@ -676,6 +1085,25 @@ def render_juicy_scenario(
                         _draw_glowing_segment(draw, bar.p0_local, bar.p1_local, bar.color, line_w)
                 if bumper_segs:
                     _render_segments_world(draw, bumper_segs, pal.secondary, line_w)
+                for ring in nested_rings:
+                    if ring.alive and ring.shapes:
+                        _render_segments_world(draw, ring.shapes, ring.color, line_w)
+                if arena_segs:
+                    _render_segments_world(draw, arena_segs, pal.crystal, line_w)
+                    if 0.0 <= pulse_glow_age < 0.55:
+                        glow_p = pulse_glow_age / 0.55
+                        glow_r = arena_r * (1.02 + 0.14 * glow_p)
+                        fade = 1.0 - glow_p
+                        g_col = (
+                            min(255, int(pal.accent[0] * fade)),
+                            min(255, int(pal.accent[1] * fade)),
+                            min(255, int(pal.accent[2] * fade)),
+                        )
+                        draw.ellipse(
+                            (cx - glow_r, cy - glow_r, cx + glow_r, cy + glow_r),
+                            outline=g_col,
+                            width=max(2, line_w),
+                        )
 
                 # Comet trails
                 for b_idx, b in enumerate(balls):
@@ -722,6 +1150,7 @@ def render_juicy_scenario(
             "melody": melody,
             "palette": palette,
             "climax_triggered": climax_triggered,
+            "rival_collisions": rival_collisions,
         },
     )
     qa_report = run_physics_qa(
